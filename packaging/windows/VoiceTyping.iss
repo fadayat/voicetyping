@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "2.3.2"
+  #define AppVersion "2.4.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\dist\VoiceTyping"

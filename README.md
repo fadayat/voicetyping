@@ -48,16 +48,16 @@ details.
 **Ubuntu 24.04 on x86_64:**
 
 ```bash
-wget https://github.com/fadayat/voicetyping/releases/download/v2.2.0/voicetyping_2.2.0-1_ubuntu24.04_amd64.deb
-sudo apt install ./voicetyping_2.2.0-1_ubuntu24.04_amd64.deb
+wget https://github.com/fadayat/voicetyping/releases/download/v2.4.0/voicetyping_2.4.0-1_ubuntu24.04_amd64.deb
+sudo apt install ./voicetyping_2.4.0-1_ubuntu24.04_amd64.deb
 ```
 
 **Other modern x86_64 Linux distributions:**
 
 ```bash
-wget https://github.com/fadayat/voicetyping/releases/download/v2.2.0/VoiceTyping-2.2.0-x86_64.AppImage
+wget https://github.com/fadayat/voicetyping/releases/download/v2.4.0/VoiceTyping-2.4.0-x86_64.AppImage
 mkdir -p ~/.local/bin
-install -m 0755 VoiceTyping-2.2.0-x86_64.AppImage ~/.local/bin/VoiceTyping.AppImage
+install -m 0755 VoiceTyping-2.4.0-x86_64.AppImage ~/.local/bin/VoiceTyping.AppImage
 ~/.local/bin/VoiceTyping.AppImage
 ```
 
@@ -150,13 +150,10 @@ uv run python voicetyping.py --audio-info
 | **GNOME** | The installer can add the configured global shortcut (`F8` by default). Wayland paste uses a temporary Mutter input session; X11 paste uses X11 keyboard input. |
 | **Other X11 desktops** | With an active X11 display, VoiceTyping listens for the configured shortcut and can send the paste shortcut. |
 | **Other Wayland desktops** | VoiceTyping opens the tray first, then requests XDG Desktop Portal permission for the configured shortcut and keyboard paste in the background. If the portal is missing or permission is declined, use the tray and paste from the clipboard. |
-| **Standalone terminals** | Recognized terminals receive `Ctrl+Shift+V`. Unknown or custom terminal setups may need manual paste. |
+| **Standalone terminals** | Recognized AT-SPI terminals (`Ptyxis`, `GNOME Console`, `GNOME Terminal`, `Konsole`, etc.) receive `Ctrl+Shift+V` on Linux. Terminals without AT-SPI support (such as `Alacritty`, `Kitty`, or `Foot` on Wayland) or custom setups may need manual paste. |
 | **Editors and ordinary fields** | Receive the standard `Ctrl+V` shortcut. |
 
-GNOME automatic paste relies on a private Mutter API, so a GNOME update can
-change compatibility. Other Wayland desktops depend on their Global Shortcuts
-and Remote Desktop portal implementations and the user's permission. The
-animation requires a composited desktop.
+GNOME automatic paste uses a private Mutter API with XDG Remote Desktop portal fallback when available, so a GNOME update or locked screen can still leave text on the clipboard. Other Wayland desktops depend on their Global Shortcuts and Remote Desktop portal implementations and the user's permission. The animation requires a composited desktop.
 
 ## Privacy and local data
 
@@ -168,9 +165,10 @@ animation requires a composited desktop.
   you delete it. Successfully recovered texts stay queued in memory until you
   copy them from the tray or exit. See [PRIVACY.md](PRIVACY.md) for details.
 - VoiceTyping does not log audio, transcript text, or API keys.
-- On Linux, the saved API key is plain text in
-  `~/.config/voicetyping/config.json`, protected with owner-only permissions
-  (`0600`). On Windows, it is stored in Windows Credential Manager.
+- On Linux, when `secret-tool` (`libsecret`) is available, the API key is mirrored
+  to your desktop keyring and also saved in `~/.config/voicetyping/config.json`
+  (`0600`) as an early-boot fallback unless `"keyring_only": true` is set. On
+  Windows, it is stored in Windows Credential Manager.
 - Configuration files, environment files, recordings, and logs should remain
   local. This repository includes no API key.
 
@@ -189,6 +187,8 @@ Add optional settings to the existing configuration JSON, then restart the app:
 | `"live_transcription": false` | `true` | Use the complete-recording batch path. |
 | `"language_codes"` | `["az-AZ", "en-US"]` | Recognize Azerbaijani speech with embedded English words. Use `[]` for unrestricted automatic detection. |
 | `"custom_vocabulary"` | Small developer-term list | Bias recognition toward terms such as `fallback`, `API`, and `GitHub`. A configured list replaces the built-in list; use `[]` to disable it. |
+| `"restore_clipboard": true` | `false` | Restore the previous clipboard text briefly after automatic paste succeeds (Linux). |
+| `"keyring_only": true` | `false` | Store the Gemini API key only in GNOME Keyring / `libsecret` without keeping a fallback copy in `config.json` (Linux). |
 
 <details>
 <summary>Recording limits and failure behavior</summary>

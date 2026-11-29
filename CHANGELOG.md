@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.4.0
+
+### Added
+
+- Continuous background PipeWire output/input monitoring (`pw-dump --monitor`), direct 16 kHz microphone stream open with native-rate fallback, and staged signal-only `--toggle` launchers across AppImage, `.deb`, and `install.sh` source installs.
+- `gtk-launch` fallback in `voicetyping-toggle` when systemd user autostart units are unavailable on GNOME scopes.
+- XDG Remote Desktop portal fallback for GNOME Wayland automatic paste when Mutter `RemoteDesktop` is unavailable while the screen is unlocked.
+- Anti-aliasing prefilter in the live PCM resampler for native microphone sample rates above 16 kHz.
+- Language (`language_codes`) and `custom_vocabulary` context hints in batch fallback prompts, with a streamlined 3-model `FALLBACK_MODELS` chain.
+- Optional GNOME Keyring / `libsecret` (`secret-tool`) API key storage (`"keyring_only"`), dynamic state/recovery tray icon, and optional `"restore_clipboard"` restoration after successful Linux auto-paste.
+
+### Fixed
+
+- Pre-warmed GI bindings outside the 80 ms AT-SPI focus lookup budget and filtered desktop shell processes (`gnome-shell`, `mutter-x11-frames`, etc.) so focused AT-SPI terminals such as `Ptyxis` reliably receive `Ctrl+Shift+V`.
+- Enabled line-buffered stdout/stderr in `voicetyping.app` and launchers so `journalctl` records diagnostics immediately.
+
 ## 2.3.2
 
 ### Added
