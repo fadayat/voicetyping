@@ -220,6 +220,49 @@ class AutomaticPasteAppTests(unittest.TestCase):
         copy.assert_called_once_with("saved text")
         paste.assert_not_called()
 
+    def test_restore_clipboard_restores_previous_text_only_after_successful_paste(self):
+        panel = FakePanel()
+        pasted = []
+        app = vt.VoiceTypingApp(
+            FakeClient(text="dictated"),
+            panel,
+            paste_action=lambda: pasted.append(True),
+            restore_clipboard=True,
+        )
+        app.state = "processing"
+        with mock.patch.object(vt, "RESTORE_CLIPBOARD_DELAY_SECONDS", 0.0), mock.patch.object(
+            vt, "read_clipboard", return_value="previous clipboard"
+        ), mock.patch.object(vt, "copy_to_clipboard") as copy:
+            app._stop_and_transcribe(FakeStream(), [voiced_audio()])
+
+        self.assertEqual(pasted, [True])
+        self.assertEqual(
+            copy.call_args_list,
+            [mock.call("dictated"), mock.call("previous clipboard")],
+        )
+        self.assertEqual(app.last_text, "dictated")
+
+    def test_restore_clipboard_keeps_transcript_when_paste_fails(self):
+        panel = FakePanel()
+
+        def failing_paste():
+            raise RuntimeError("paste unavailable")
+
+        app = vt.VoiceTypingApp(
+            FakeClient(text="dictated"),
+            panel,
+            paste_action=failing_paste,
+            restore_clipboard=True,
+        )
+        app.state = "processing"
+        with mock.patch.object(vt, "RESTORE_CLIPBOARD_DELAY_SECONDS", 0.0), mock.patch.object(
+            vt, "read_clipboard", return_value="previous clipboard"
+        ), mock.patch.object(vt, "copy_to_clipboard") as copy:
+            app._stop_and_transcribe(FakeStream(), [voiced_audio()])
+
+        self.assertEqual(copy.call_args_list, [mock.call("dictated")])
+        self.assertEqual(app.last_text, "dictated")
+
 
 if __name__ == "__main__":
     unittest.main()

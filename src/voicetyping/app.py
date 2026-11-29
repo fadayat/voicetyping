@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -104,10 +105,14 @@ TOGGLE_DEBOUNCE_SECONDS = 0.3
 TOGGLE_SHUTDOWN_JOIN_SECONDS = 1.0
 LIVE_FINALIZE_TIMEOUT_SECONDS = 3.0
 LIVE_FAILURE_COOLDOWN_SECONDS = 60.0
+RESTORE_CLIPBOARD_DELAY_SECONDS = 0.20
 MAX_CUSTOM_VOCABULARY_TERMS = 1000
 
 CONFIG_DIR = Path.home() / ".config" / "voicetyping"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+_DEFAULT_CONFIG_FILE = CONFIG_FILE
+KEYRING_APPLICATION = "voicetyping"
+KEYRING_ACCOUNT = "gemini_api_key"
 _runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir()))
 PID_FILE = _runtime_dir / f"voicetyping-{os.getuid()}.pid"
 
@@ -279,20 +284,87 @@ def _prompt_api_key() -> str | None:
             return None
 
 
+def _keyring_available() -> bool:
+    return (
+        CONFIG_FILE == _DEFAULT_CONFIG_FILE
+        and os.environ.get("XDG_CURRENT_DESKTOP") != "VoiceTyping-Test"
+        and shutil.which("secret-tool") is not None
+    )
+
+
+def _load_keyring_api_key() -> str | None:
+    try:
+        result = subprocess.run(
+            [
+                "secret-tool",
+                "lookup",
+                "application",
+                KEYRING_APPLICATION,
+                "account",
+                KEYRING_ACCOUNT,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=2.0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    key = result.stdout.strip()
+    return key or None
+
+
+def _save_keyring_api_key(api_key: str) -> bool:
+    try:
+        result = subprocess.run(
+            [
+                "secret-tool",
+                "store",
+                "--label=VoiceTyping Gemini API Key",
+                "application",
+                KEYRING_APPLICATION,
+                "account",
+                KEYRING_ACCOUNT,
+            ],
+            input=api_key,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=3.0,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def get_api_key(force: bool = False) -> str | None:
     config = load_config()
+    use_keyring = _keyring_available()
     if not force:
         environment_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if environment_key:
             return environment_key
+        if use_keyring:
+            keyring_key = _load_keyring_api_key()
+            if keyring_key:
+                return keyring_key
         stored_key = config.get("api_key")
         if isinstance(stored_key, str) and stored_key.strip():
-            return stored_key.strip()
+            key = stored_key.strip()
+            if use_keyring:
+                _save_keyring_api_key(key)
+            return key
 
     api_key = _prompt_api_key()
     if not api_key:
         return None
-    config["api_key"] = api_key
+    keyring_saved = _save_keyring_api_key(api_key) if use_keyring else False
+    if config.get("keyring_only") is True and keyring_saved:
+        config.pop("api_key", None)
+    else:
+        config["api_key"] = api_key
     save_config(config)
     return api_key
 
@@ -628,6 +700,14 @@ class NotificationPanel:
                 self._thread.join(timeout=0.4)
 
 
+def read_clipboard() -> str | None:
+    try:
+        value = pyperclip.paste()
+    except Exception:
+        return None
+    return value if isinstance(value, str) else None
+
+
 def copy_to_clipboard(text: str, attempts: int = 2) -> None:
     last_error: Exception | None = None
     for attempt in range(attempts):
@@ -657,6 +737,7 @@ class VoiceTypingApp:
         recovery_store: RecoveryStore | None = None,
         language_codes: Sequence[str] = DEFAULT_LANGUAGE_CODES,
         custom_vocabulary: Sequence[str] = DEFAULT_CUSTOM_VOCABULARY,
+        restore_clipboard: bool = False,
     ):
         self.client = client
         self.panel = panel
@@ -683,6 +764,7 @@ class VoiceTypingApp:
         self._language_codes = tuple(language_codes)
         self._custom_vocabulary = tuple(custom_vocabulary)
         self._paste_action = paste_action
+        self._restore_clipboard = bool(restore_clipboard)
         self.shortcut_label = shortcut_label
         self._sample_rate_selector = sample_rate_selector
         if audio_router is not None:
@@ -704,6 +786,19 @@ class VoiceTypingApp:
         self._recovery_client_factory: Callable | None = None
         self._recovery_client = None
         self._spools_recovered = False
+        self._tray_observer: Callable[[str, bool], None] | None = None
+
+    def _notify_tray(self) -> None:
+        with self._lock:
+            observer = self._tray_observer
+            state = self.state
+            has_recovered = bool(self._recovered_texts)
+        if observer is None:
+            return
+        try:
+            observer(state, has_recovered)
+        except Exception:
+            pass
 
     def microphone_callback(self, indata, frames, time_info, status) -> None:
         """Compatibility entry point used by tests and direct callers."""
@@ -880,6 +975,7 @@ class VoiceTypingApp:
             self.state = "starting"
             self.recordings = []
             recovery_client = self._recovery_client
+        self._notify_tray()
         self.panel.show(
             "Mikrofon hazırlanır…",
             color="#89b4fa",
@@ -984,6 +1080,7 @@ class VoiceTypingApp:
                 print(f"Could not open microphone ({type(error).__name__}).")
                 message = "Mikrofon əlçatan deyil"
             if notify_failure:
+                self._notify_tray()
                 self.panel.show(message, color="#f38ba8", bg_color="#302020", hide_after=3000)
             return False
         with self._lock:
@@ -1008,6 +1105,7 @@ class VoiceTypingApp:
             if live_session is not None:
                 live_session.cancel()
             return False
+        self._notify_tray()
         self.panel.show(
             f"Səs yazılır — dayandırmaq üçün {self.shortcut_label}",
             color="#f38ba8",
@@ -1051,6 +1149,7 @@ class VoiceTypingApp:
             )
             self.panel.show("Mətnə çevrilir…", color="#f9e2af", bg_color="#2d2a20")
             self.worker.start()
+        self._notify_tray()
         return True
 
     @staticmethod
@@ -1268,6 +1367,9 @@ class VoiceTypingApp:
                     )
             else:
                 prepared_paste = prepared_result.get("action")
+            previous_clipboard = None
+            if self._restore_clipboard and prepared_paste is not None:
+                previous_clipboard = read_clipboard()
             try:
                 copy_to_clipboard(text)
             except Exception as error:
@@ -1306,6 +1408,21 @@ class VoiceTypingApp:
                 f"finalize_ms={self.last_timing.get('finalize_ms', 'n/a')}; "
                 f"stream_ms={self.last_timing.get('stream_ms', 'n/a')}"
             )
+            if (
+                paste_succeeded
+                and self._restore_clipboard
+                and isinstance(previous_clipboard, str)
+                and previous_clipboard != text
+                and not self._shutdown.is_set()
+            ):
+                if not self._shutdown.wait(RESTORE_CLIPBOARD_DELAY_SECONDS):
+                    with self._lock:
+                        still_processing = self.state == "processing"
+                    if still_processing and not self._shutdown.is_set():
+                        try:
+                            copy_to_clipboard(previous_clipboard)
+                        except Exception:
+                            pass
         except Exception as error:
             print(f"Transcription failed ({type(error).__name__}, status={getattr(error, 'code', 'unknown')}).")
             if audio_data is not None:
@@ -1331,6 +1448,7 @@ class VoiceTypingApp:
                 shutting_down = self.state == "shutting_down"
                 if not shutting_down:
                     self.state = "idle"
+            self._notify_tray()
             self._resume_recovery()
             if shutting_down:
                 try:
@@ -1430,6 +1548,7 @@ class VoiceTypingApp:
                             self._recovered_texts.append(text)
                             self.last_recovered_text = text
                         self.recovery_store.discard(pending)
+                        self._notify_tray()
                         self.panel.show("Saxlanmış mətn bərpa edildi", color="#a6e3a1", bg_color="#1e2e1e", hide_after=5000)
             except Exception as error:
                 print(f"Saved recording retry failed ({type(error).__name__}).")
@@ -1469,6 +1588,7 @@ class VoiceTypingApp:
             self.last_recovered_text = (
                 self._recovered_texts[-1] if self._recovered_texts else None
             )
+        self._notify_tray()
         message = (
             "Bərpa edilmiş mətn kopyalandı"
             if len(recovered_texts) == 1
@@ -1639,12 +1759,20 @@ class VoiceTypingApp:
         self.panel.close()
 
 
-def create_tray_image():
+def create_tray_image(state: str = "idle", has_recovered: bool = False):
     from PIL import Image, ImageDraw
 
+    colors = {
+        "recording": (243, 139, 168),
+        "starting": (249, 226, 175),
+        "processing": (249, 226, 175),
+    }
+    fill = colors.get(state, (137, 180, 250))
     image = Image.new("RGBA", (64, 64), color=(0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    draw.ellipse((8, 8, 56, 56), fill=(137, 180, 250))
+    draw.ellipse((8, 8, 56, 56), fill=fill)
+    if has_recovered:
+        draw.ellipse((42, 6, 58, 22), fill=(166, 227, 161))
     return image
 
 
@@ -1670,7 +1798,25 @@ def run_tray(app: VoiceTypingApp) -> None:
         item("Settings (API Key)", on_change_api_key),
         item("Quit", on_quit),
     )
-    pystray.Icon("voicetyping", create_tray_image(), APP_NAME, menu).run()
+    icon = pystray.Icon("voicetyping", create_tray_image(), APP_NAME, menu)
+
+    def update_tray_icon(state: str, has_recovered: bool) -> None:
+        try:
+            icon.icon = create_tray_image(state=state, has_recovered=has_recovered)
+        except Exception:
+            pass
+
+    if hasattr(app, "_tray_observer"):
+        app._tray_observer = update_tray_icon
+        update_tray_icon(
+            getattr(app, "state", "idle"),
+            bool(getattr(app, "_recovered_texts", ())),
+        )
+    try:
+        icon.run()
+    finally:
+        if getattr(app, "_tray_observer", None) is update_tray_icon:
+            app._tray_observer = None
 
 
 def _start_wayland_portal_bootstrap(app, environment, shortcut, *, auto_paste: bool):
@@ -1851,6 +1997,7 @@ def main(argv: list[str] | None = None) -> int:
             audio_router=audio_router,
             language_codes=language_codes,
             custom_vocabulary=custom_vocabulary,
+            restore_clipboard=bool(config.get("restore_clipboard", False)),
         )
         start_recovery = getattr(app, "start_recovery_worker", None)
         if callable(start_recovery):

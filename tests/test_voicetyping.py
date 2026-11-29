@@ -962,5 +962,46 @@ class ClipboardTests(unittest.TestCase):
         self.assertEqual(copy.call_count, 2)
 
 
+class KeyringAndTrayTests(unittest.TestCase):
+    def test_keyring_lookup_and_store_use_stdin_without_secret_in_argv(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "voicetyping"
+            config_file = config_dir / "config.json"
+            calls = []
+
+            def fake_run(args, **kwargs):
+                calls.append((args, kwargs))
+                if args[:2] == ["secret-tool", "lookup"]:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(vt, "CONFIG_DIR", config_dir), mock.patch.object(
+                vt, "CONFIG_FILE", config_file
+            ), mock.patch.object(vt, "_keyring_available", return_value=True), mock.patch.object(
+                vt, "_prompt_api_key", return_value="top-secret-key"
+            ), mock.patch.object(vt.subprocess, "run", side_effect=fake_run):
+                vt.save_config({"keyring_only": True})
+                result = vt.get_api_key(force=False)
+
+            self.assertEqual(result, "top-secret-key")
+            store_calls = [entry for entry in calls if entry[0][:2] == ["secret-tool", "store"]]
+            self.assertEqual(len(store_calls), 1)
+            store_args, store_kwargs = store_calls[0]
+            self.assertNotIn("top-secret-key", " ".join(store_args))
+            self.assertEqual(store_kwargs.get("input"), "top-secret-key")
+            self.assertNotIn("api_key", json.loads(config_file.read_text(encoding="utf-8")))
+
+    def test_dynamic_tray_image_reflects_state_and_recovered_badge(self):
+        idle = vt.create_tray_image()
+        recording = vt.create_tray_image(state="recording")
+        processing = vt.create_tray_image(state="processing")
+        badged = vt.create_tray_image(state="idle", has_recovered=True)
+
+        self.assertEqual(idle.getpixel((32, 32))[:3], (137, 180, 250))
+        self.assertEqual(recording.getpixel((32, 32))[:3], (243, 139, 168))
+        self.assertEqual(processing.getpixel((32, 32))[:3], (249, 226, 175))
+        self.assertEqual(badged.getpixel((50, 14))[:3], (166, 227, 161))
+
+
 if __name__ == "__main__":
     unittest.main()
