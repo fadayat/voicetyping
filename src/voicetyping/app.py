@@ -83,6 +83,7 @@ from .core import (  # noqa: E402 - AppImage PortAudio must load first.
     TRANSCRIPTION_MODEL,
     _CaptureContext,
     _StatefulLinearResampler,
+    _native_input_sample_rate,
     _valid_sample_rate,
     create_client,
     create_live_transcriber,
@@ -683,14 +684,7 @@ class VoiceTypingApp:
         self._custom_vocabulary = tuple(custom_vocabulary)
         self._paste_action = paste_action
         self.shortcut_label = shortcut_label
-        if sample_rate_selector is not None:
-            self._sample_rate_selector = sample_rate_selector
-        elif stream_factory is sd.InputStream:
-            self._sample_rate_selector = select_input_sample_rate
-        else:
-            # Injected streams used by tests and embedders historically receive
-            # 16 kHz audio and must not probe the host's real microphone.
-            self._sample_rate_selector = lambda: float(SAMPLE_RATE)
+        self._sample_rate_selector = sample_rate_selector
         if audio_router is not None:
             self._audio_router = audio_router
         elif stream_factory is sd.InputStream:
@@ -862,6 +856,23 @@ class VoiceTypingApp:
         owned_route.restore()
         return True
 
+    def _open_microphone(self, callback: Callable):
+        sample_rate = float(SAMPLE_RATE)
+        if self._sample_rate_selector is not None:
+            sample_rate = _valid_sample_rate(self._sample_rate_selector())
+        settings = dict(channels=CHANNELS, dtype="int16", callback=callback)
+        try:
+            stream = self.stream_factory(samplerate=sample_rate, **settings)
+        except sd.PortAudioError:
+            if self._sample_rate_selector is not None or self.stream_factory is not sd.InputStream:
+                raise
+            native_rate = _native_input_sample_rate(sd.query_devices)
+            if native_rate == sample_rate:
+                raise
+            sample_rate = native_rate
+            stream = self.stream_factory(samplerate=sample_rate, **settings)
+        return sample_rate, stream
+
     def start_recording(self) -> bool:
         with self._lock:
             if self.state != "idle" or self._shutdown.is_set():
@@ -897,6 +908,13 @@ class VoiceTypingApp:
 
         active_route = None
         spool = None
+        new_stream = None
+        capture = None
+
+        def capture_audio(indata, frames, time_info, status):
+            if capture is not None:
+                self._capture_microphone(capture, indata, status)
+
         try:
             if self._audio_router is not None:
                 if isinstance(self._audio_router, SystemAudioRouter):
@@ -916,63 +934,32 @@ class VoiceTypingApp:
                     f"Microphone selected: {selection.source_description}; "
                     f"policy={selection.reason}; api={selection.device_api or 'system'}"
                 )
-            sample_rate = _valid_sample_rate(self._sample_rate_selector())
-        except Exception as error:
-            self._restore_active_route(active_route)
-            if live_session is not None:
-                live_session.cancel()
+            sample_rate, new_stream = self._open_microphone(capture_audio)
+            try:
+                spool = self.recovery_store.start_spool(sample_rate)
+            except Exception as error:
+                print(f"Recording spool unavailable ({type(error).__name__}).")
             with self._lock:
-                notify_failure = not self._shutdown.is_set()
-                if notify_failure:
-                    self.state = "idle"
-            if spool is not None:
-                spool.discard()
-            self._resume_recovery()
-            if isinstance(error, AudioRoutingError):
-                print(f"Could not route headset microphone ({type(error).__name__}).")
-                message = "Qulaqlıq mikrofonu əlçatan deyil"
-            else:
-                print(f"Could not select microphone sample rate ({type(error).__name__}).")
-                message = "Mikrofon əlçatan deyil"
-            if notify_failure:
-                self.panel.show(message, color="#f38ba8", bg_color="#302020", hide_after=3000)
-            return False
-        try:
-            spool = self.recovery_store.start_spool(sample_rate)
-        except Exception as error:
-            spool = None
-            print(f"Recording spool unavailable ({type(error).__name__}).")
-        with self._lock:
-            abort_start = self._shutdown.is_set()
-            if not abort_start:
-                capture = _CaptureContext(
-                    live_session,
-                    max_frames=int(self.max_recording_seconds * sample_rate),
-                    sample_rate=sample_rate,
-                    live_skip_reason=live_skip_reason,
-                    spool=spool,
-                )
-                self._capture_context = capture
-                self.recordings = capture.chunks
-                self._live_session = live_session
-        if abort_start:
-            if live_session is not None:
-                live_session.cancel()
-            if spool is not None:
-                spool.discard()
-            self._resume_recovery()
-            self._restore_active_route(active_route)
-            return False
-        new_stream = None
-        try:
-            new_stream = self.stream_factory(
-                samplerate=sample_rate,
-                channels=CHANNELS,
-                dtype="int16",
-                callback=lambda indata, frames, time_info, status: self._capture_microphone(
-                    capture, indata, status
-                ),
-            )
+                if not self._shutdown.is_set():
+                    capture = _CaptureContext(
+                        live_session,
+                        max_frames=int(self.max_recording_seconds * sample_rate),
+                        sample_rate=sample_rate,
+                        live_skip_reason=live_skip_reason,
+                        spool=spool,
+                    )
+                    self._capture_context = capture
+                    self.recordings = capture.chunks
+                    self._live_session = live_session
+            if capture is None:
+                self._close_stream(new_stream)
+                if live_session is not None:
+                    live_session.cancel()
+                if spool is not None:
+                    spool.discard()
+                self._resume_recovery()
+                self._restore_active_route(active_route)
+                return False
             new_stream.start()
         except Exception as error:
             self._close_stream(new_stream)
@@ -990,9 +977,14 @@ class VoiceTypingApp:
             if spool is not None:
                 spool.discard()
             self._resume_recovery()
-            print(f"Could not open microphone ({type(error).__name__}).")
+            if isinstance(error, AudioRoutingError):
+                print(f"Could not route headset microphone ({type(error).__name__}).")
+                message = "Qulaqlıq mikrofonu əlçatan deyil"
+            else:
+                print(f"Could not open microphone ({type(error).__name__}).")
+                message = "Mikrofon əlçatan deyil"
             if notify_failure:
-                self.panel.show("Mikrofon əlçatan deyil", color="#f38ba8", bg_color="#302020", hide_after=3000)
+                self.panel.show(message, color="#f38ba8", bg_color="#302020", hide_after=3000)
             return False
         with self._lock:
             if self._shutdown.is_set():
@@ -1122,7 +1114,10 @@ class VoiceTypingApp:
                 fallback_reason = chunks.live_skip_reason
                 chunks = chunks.seal_and_snapshot()
             if spool is not None:
-                spool.finish()
+                try:
+                    spool.finish()
+                except Exception as error:
+                    print(f"Recording spool unavailable ({type(error).__name__}).")
             if live_session is not None and live_failed:
                 fallback_reason = "feed_failed"
                 live_session.cancel()
@@ -1773,6 +1768,7 @@ def main(argv: list[str] | None = None) -> int:
 
     panel = None
     app = None
+    audio_router = None
     portal_setup_pending = False
     try:
         try:
@@ -1800,6 +1796,8 @@ def main(argv: list[str] | None = None) -> int:
             print("No API key was provided; VoiceTyping did not start.")
             return 1
 
+        audio_router = SystemAudioRouter()
+        audio_router.start_monitor()
         panel = NotificationPanel()
         config = load_config()
         language_codes, custom_vocabulary = transcription_preferences(config)
@@ -1842,6 +1840,7 @@ def main(argv: list[str] | None = None) -> int:
             live_factory=live_factory,
             paste_action=paste_action,
             shortcut_label=shortcut_label,
+            audio_router=audio_router,
             language_codes=language_codes,
             custom_vocabulary=custom_vocabulary,
         )
@@ -1930,8 +1929,12 @@ def main(argv: list[str] | None = None) -> int:
             elif panel is not None:
                 panel.close()
         finally:
-            release_pid_file()
-            signal.signal(signal.SIGUSR1, previous_usr1_handler)
+            try:
+                if audio_router is not None:
+                    audio_router.close()
+            finally:
+                release_pid_file()
+                signal.signal(signal.SIGUSR1, previous_usr1_handler)
 
 
 if __name__ == "__main__":

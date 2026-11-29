@@ -1,4 +1,5 @@
 import signal
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,6 +73,25 @@ class ToggleHelperTests(unittest.TestCase):
             self.assertEqual(toggle.main([]), 1)
         run.assert_called_once()
         kill.assert_not_called()
+
+    def test_gnome_autostart_falls_back_to_gtk_launch_when_systemd_start_fails(self):
+        with mock.patch.object(toggle, "read_pid", side_effect=[None, 777]), mock.patch.object(
+            toggle, "is_voicetyping_process", return_value=True
+        ), mock.patch.object(toggle.os, "kill") as kill, mock.patch.object(
+            toggle.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "systemctl")
+        ), mock.patch.object(
+            toggle.shutil, "which", return_value="/usr/bin/gtk-launch"
+        ), mock.patch.object(
+            toggle.subprocess, "Popen"
+        ) as popen:
+            self.assertEqual(toggle.main([]), 0)
+        popen.assert_called_once_with(
+            ["/usr/bin/gtk-launch", "voicetyping"],
+            stdout=toggle.subprocess.DEVNULL,
+            stderr=toggle.subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        kill.assert_called_once_with(777, signal.SIGUSR1)
 
     def test_help_and_invalid_arguments_never_signal_or_start(self):
         for arguments, expected in ((["--help"], 0), (["unexpected"], 2)):

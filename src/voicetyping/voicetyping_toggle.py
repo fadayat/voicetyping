@@ -2,6 +2,7 @@
 """Fast, standard-library-only signal sender for the global shortcut."""
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -53,6 +54,7 @@ def valid_pid():
 
 
 def start_and_wait_for_pid():
+    started = False
     try:
         subprocess.run(
             ["systemctl", "--user", "start", AUTOSTART_UNIT],
@@ -61,7 +63,25 @@ def start_and_wait_for_pid():
             stderr=subprocess.DEVNULL,
             timeout=5,
         )
+        started = True
     except (OSError, subprocess.SubprocessError):
+        pass
+
+    if not started:
+        gtk_launch = shutil.which("gtk-launch")
+        if gtk_launch:
+            try:
+                subprocess.Popen(
+                    [gtk_launch, "voicetyping"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                started = True
+            except OSError:
+                pass
+
+    if not started:
         return None
 
     deadline = time.monotonic() + START_WAIT_SECONDS

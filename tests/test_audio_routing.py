@@ -9,6 +9,8 @@ from voicetyping.audio_routing import (
     AudioRoutingError,
     AudioSelection,
     SystemAudioRouter,
+    _PipeWireInventory,
+    _PreparedSelection,
 )
 
 
@@ -98,6 +100,83 @@ class SystemAudioRouterTests(unittest.TestCase):
             which=lambda _name: "/usr/bin/tool",
             sleep=lambda _seconds: None,
         )
+
+    def test_prepared_selection_skips_device_scan_while_source_is_current(self):
+        fixture = RouterFixture()
+        router = self.make_router(fixture)
+        router._prepared_selection = _PreparedSelection(
+            11, "alsa_output.active", AudioSelection(
+                20, "alsa_input.internal", "Internal Microphone", "Laptop Speakers",
+                "alsa", "active-output-device",
+            ),
+        )
+
+        with mock.patch.object(router, "select", wraps=router.select) as select:
+            route = router.activate()
+            select.assert_not_called()
+        route.restore()
+        self.assertEqual(route.selection.source_id, 20)
+        self.assertEqual(fixture.set_default_calls, [])
+
+    def test_prepared_selection_with_different_source_uses_fresh_routing(self):
+        fixture = RouterFixture()
+        router = self.make_router(fixture)
+        router._prepared_selection = _PreparedSelection(
+            11, "alsa_output.active", AudioSelection(
+                21, "alsa_input.previous", "Previous Microphone", "Laptop Speakers",
+                "alsa", "active-output-device",
+            ),
+        )
+
+        with mock.patch.object(router, "select", wraps=router.select) as select:
+            route = router.activate()
+            select.assert_called_once_with()
+        route.restore()
+        self.assertTrue(route.selection.uses_system_default)
+        self.assertEqual(fixture.set_default_calls, [])
+
+    def test_output_change_revalidates_cached_selection_even_if_input_is_unchanged(self):
+        fixture = RouterFixture()
+        router = self.make_router(fixture)
+        router._prepared_selection = _PreparedSelection(
+            22, "alsa_output.previous", AudioSelection(
+                20, "alsa_input.internal", "Internal Microphone", "Previous Speakers",
+                "alsa", "active-output-device",
+            ),
+        )
+
+        with mock.patch.object(router, "select", wraps=router.select) as select:
+            route = router.activate()
+            select.assert_called_once_with()
+        route.restore()
+        self.assertTrue(route.selection.uses_system_default)
+
+    def test_pipewire_inventory_tracks_default_output_updates_and_removals(self):
+        inventory = _PipeWireInventory()
+
+        def default_output(name):
+            return {
+                "id": 30,
+                "type": "PipeWire:Interface:Metadata",
+                "props": {"metadata.name": "default"},
+                "metadata": [{
+                    "subject": 0, "key": "default.audio.sink", "value": {"name": name},
+                }],
+            }
+
+        speakers = pw_object(1, **{"node.name": "speakers"})
+        headset = pw_object(2, **{"node.name": "headset"})
+        speakers["type"] = headset["type"] = "PipeWire:Interface:Node"
+        inventory.update([speakers, headset, default_output("speakers")])
+        self.assertEqual(inventory.default_sink.object_id, 1)
+
+        inventory.update([default_output("headset")])
+        self.assertEqual(inventory.default_sink.object_id, 2)
+
+        inventory.update([{"id": 2, "info": None}])
+        self.assertIsNone(inventory.default_sink)
+        inventory.update([default_output("speakers"), {"id": 30, "info": None}])
+        self.assertIsNone(inventory.default_sink)
 
     def test_internal_microphone_is_selected_for_internal_output(self):
         fixture = RouterFixture(

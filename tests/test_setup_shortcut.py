@@ -37,6 +37,83 @@ class ShortcutOwnershipTests(unittest.TestCase):
             "'/home/user/Voice Typing.AppImage' --toggle",
         )
 
+    def test_appimage_shortcut_stages_private_signal_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory) / "runtime"
+            runtime.mkdir(mode=0o700)
+            appdir = Path(directory) / "mount"
+            launcher = appdir / "usr/bin/voicetyping-launcher"
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {
+                    "APPIMAGE": "/home/user/Voice Typing.AppImage",
+                    "APPDIR": str(appdir),
+                    "XDG_RUNTIME_DIR": str(runtime),
+                },
+                clear=True,
+            ):
+                command = build_shortcut_command()
+
+            staged_launcher = runtime / "voicetyping-toggle/voicetyping-toggle"
+            self.assertEqual(
+                command,
+                "env 'APPIMAGE=/home/user/Voice Typing.AppImage' "
+                f"/bin/sh {staged_launcher} --toggle",
+            )
+            self.assertEqual(
+                staged_launcher.read_text(encoding="utf-8"),
+                launcher.read_text(encoding="utf-8"),
+            )
+            self.assertEqual(staged_launcher.stat().st_mode & 0o777, 0o700)
+            entries = {
+                "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom8/": (
+                    "VoiceTyping",
+                    command,
+                    "F8",
+                )
+            }
+            self.assertEqual(
+                find_owned_binding(list(entries), entries),
+                next(iter(entries)),
+            )
+
+    def test_appimage_shortcut_rejects_symlink_runtime_subdirectory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory) / "runtime"
+            appdir = Path(directory) / "mount"
+            launcher = appdir / "usr/bin/voicetyping-launcher"
+            external = Path(directory) / "external"
+            runtime.mkdir(mode=0o700)
+            external.mkdir(mode=0o700)
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            (runtime / "voicetyping-toggle").symlink_to(external, target_is_directory=True)
+            with patch.dict(
+                os.environ,
+                {
+                    "APPIMAGE": "/home/user/Voice Typing.AppImage",
+                    "APPDIR": str(appdir),
+                    "XDG_RUNTIME_DIR": str(runtime),
+                },
+                clear=True,
+            ):
+                command = build_shortcut_command()
+
+            self.assertEqual(
+                command,
+                "'/home/user/Voice Typing.AppImage' --toggle",
+            )
+            self.assertEqual(list(external.iterdir()), [])
+
+    @patch.dict(os.environ, {"APPIMAGE": "/home/user/Voice Typing.AppImage"}, clear=True)
+    def test_appimage_shortcut_falls_back_when_runtime_directory_is_unavailable(self):
+        self.assertEqual(
+            build_shortcut_command(),
+            "'/home/user/Voice Typing.AppImage' --toggle",
+        )
+
     @patch.dict(
         os.environ,
         {"VOICETYPING_LAUNCHER": "/usr/bin/voicetyping"},

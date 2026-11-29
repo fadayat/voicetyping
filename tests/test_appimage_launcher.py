@@ -78,6 +78,35 @@ class AppImageLauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertFalse(self.capture_args.exists())
 
+    def test_signal_only_toggle_does_not_need_a_launcher_appdir(self):
+        runtime_dir = self.root / "runtime"
+        runtime_dir.mkdir()
+        (runtime_dir / f"voicetyping-{os.getuid()}.pid").write_text(
+            str(os.getpid()), encoding="ascii"
+        )
+        self.environment.pop("APPDIR")
+        self.environment["XDG_RUNTIME_DIR"] = str(runtime_dir)
+
+        result = self.run_launcher("--toggle")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(self.capture_args.exists())
+
+    def test_signal_only_toggle_requires_an_expected_appimage(self):
+        runtime_dir = self.root / "runtime"
+        runtime_dir.mkdir()
+        (runtime_dir / f"voicetyping-{os.getuid()}.pid").write_text(
+            str(os.getpid()), encoding="ascii"
+        )
+        self.environment.pop("APPDIR")
+        self.environment.pop("APPIMAGE")
+        self.environment["XDG_RUNTIME_DIR"] = str(runtime_dir)
+
+        result = self.run_launcher("--toggle")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(self.capture_args.exists())
+
     def test_toggle_rejects_stale_pid_without_starting_python(self):
         runtime_dir = self.root / "runtime"
         runtime_dir.mkdir()

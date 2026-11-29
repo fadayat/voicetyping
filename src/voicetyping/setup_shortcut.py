@@ -6,8 +6,11 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 from .shortcuts import parse_shortcut
 
@@ -93,6 +96,11 @@ def build_shortcut_command():
     """Return a persistent launcher command for source and packaged installs."""
     appimage_path = os.environ.get("APPIMAGE", "").strip()
     if appimage_path:
+        launcher_path = stage_appimage_toggle_launcher()
+        if launcher_path is not None:
+            return shlex.join(
+                ["env", f"APPIMAGE={appimage_path}", "/bin/sh", launcher_path, "--toggle"]
+            )
         return shlex.join([appimage_path, "--toggle"])
 
     launcher_path = os.environ.get("VOICETYPING_LAUNCHER", "").strip()
@@ -100,6 +108,57 @@ def build_shortcut_command():
         return shlex.join([launcher_path, "--toggle"])
 
     return shlex.join([sys.executable, "-m", "voicetyping.voicetyping_toggle"])
+
+
+def stage_appimage_toggle_launcher():
+    """Copy the signal-only launcher into this session's private runtime directory."""
+    appdir = os.environ.get("APPDIR", "").strip()
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if not appdir or not runtime_dir:
+        return None
+
+    source = Path(appdir) / "usr/bin/voicetyping-launcher"
+    runtime = Path(runtime_dir)
+    directory = runtime / "voicetyping-toggle"
+    staged = directory / "voicetyping-toggle"
+    temporary_path = None
+    try:
+        runtime_info = runtime.lstat()
+        if (
+            not stat.S_ISDIR(runtime_info.st_mode)
+            or runtime_info.st_uid != os.getuid()
+            or runtime_info.st_mode & 0o022
+        ):
+            return None
+        directory.mkdir(mode=0o700, exist_ok=True)
+        directory_info = directory.lstat()
+        if (
+            not stat.S_ISDIR(directory_info.st_mode)
+            or directory_info.st_uid != os.getuid()
+            or directory_info.st_mode & 0o077
+        ):
+            return None
+        launcher = source.read_bytes()
+        if not launcher:
+            return None
+        with tempfile.NamedTemporaryFile(
+            dir=directory,
+            prefix="voicetyping-toggle-",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(launcher)
+            temporary.flush()
+            os.fchmod(temporary.fileno(), 0o700)
+        os.replace(temporary_path, staged)
+    except OSError:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return None
+    return str(staged)
 
 
 def setup_gnome_shortcut():

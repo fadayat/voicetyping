@@ -224,11 +224,17 @@ PY
 # release directory is moved into place.
 cat > "$STAGE_DIR/.venv/bin/voicetyping" <<'EOF'
 #!/bin/sh
+export PYTHONUNBUFFERED=1
+export PYTHONNOUSERSITE=1
 bindir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "$#" -eq 1 ] && [ "$1" = "--toggle" ]; then
+    exec "$bindir/python" -m voicetyping.voicetyping_toggle
+fi
 exec "$bindir/python" -m voicetyping.app "$@"
 EOF
 cat > "$STAGE_DIR/.venv/bin/voicetyping-toggle" <<'EOF'
 #!/bin/sh
+export PYTHONNOUSERSITE=1
 bindir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 exec "$bindir/python" -m voicetyping.voicetyping_toggle "$@"
 EOF

@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Collection
 
 
 COMMAND_TIMEOUT_SECONDS = 2.0
@@ -57,6 +57,58 @@ class AudioSelection:
     @property
     def uses_system_default(self) -> bool:
         return self.source_id is None
+
+
+@dataclass(frozen=True)
+class _PreparedSelection:
+    sink_id: int
+    sink_name: str
+    selection: AudioSelection
+
+
+class _PipeWireInventory:
+    """Track the devices and default output reported by `pw-dump --monitor`."""
+
+    def __init__(self) -> None:
+        self.objects: dict[int, PipeWireObject] = {}
+        self._metadata_id: int | None = None
+        self._sink_name = ""
+
+    @property
+    def default_sink(self) -> PipeWireObject | None:
+        if not self._sink_name:
+            return None
+        return next(
+            (item for item in self.objects.values() if item.name == self._sink_name),
+            None,
+        )
+
+    def update(self, records: list) -> None:
+        for record in records:
+            if not isinstance(record, dict) or not isinstance(record.get("id"), int):
+                continue
+            object_id = record["id"]
+            if not record.get("type"):
+                self.objects.pop(object_id, None)
+                if self._metadata_id == object_id:
+                    self._metadata_id = None
+                    self._sink_name = ""
+                continue
+            if record["type"] in ("PipeWire:Interface:Node", "PipeWire:Interface:Device"):
+                properties = (record.get("info") or {}).get("props")
+                if isinstance(properties, dict):
+                    self.objects[object_id] = PipeWireObject(object_id, properties)
+                else:
+                    self.objects.pop(object_id, None)
+            elif (record.get("props") or {}).get("metadata.name") == "default":
+                entries = record.get("metadata") or []
+                if object_id != self._metadata_id or not entries:
+                    self._metadata_id = object_id
+                    self._sink_name = ""
+                for entry in entries:
+                    if entry.get("subject") == 0 and entry.get("key") == "default.audio.sink":
+                        value = entry.get("value")
+                        self._sink_name = str(value.get("name", "")) if isinstance(value, dict) else ""
 
 
 class ActiveInputRoute:
@@ -124,6 +176,9 @@ class SystemAudioRouter:
         self._which = which
         self._monotonic = monotonic
         self._sleep = sleep
+        self._monitor: subprocess.Popen | None = None
+        self._monitor_thread: threading.Thread | None = None
+        self._prepared_selection: _PreparedSelection | None = None
 
     @staticmethod
     def _run(command: list[str]) -> str:
@@ -138,6 +193,67 @@ class SystemAudioRouter:
 
     def supported(self) -> bool:
         return bool(self._which("wpctl") and self._which("pw-dump"))
+
+    def start_monitor(self) -> None:
+        """Prepare device selection from PipeWire events without opening a microphone."""
+        if self._monitor is not None or not self.supported():
+            return
+        try:
+            self._monitor = subprocess.Popen(
+                ["pw-dump", "--monitor"], stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+            )
+        except OSError:
+            return
+        self._monitor_thread = threading.Thread(
+            target=self._watch_devices, args=(self._monitor,),
+            daemon=True, name="microphone-preparation",
+        )
+        self._monitor_thread.start()
+
+    def close(self) -> None:
+        monitor = self._monitor
+        if monitor is None:
+            return
+        if monitor.poll() is None:
+            monitor.terminate()
+            try:
+                monitor.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                monitor.kill()
+                monitor.wait()
+        if self._monitor_thread is not None:
+            self._monitor_thread.join(timeout=0.5)
+        self._prepared_selection = None
+
+    def _watch_devices(self, monitor: subprocess.Popen) -> None:
+        inventory = _PipeWireInventory()
+        lines: list[str] = []
+        try:
+            with monitor.stdout as output:
+                for line in output:
+                    lines.append(line)
+                    if line.rstrip() != "]":
+                        continue
+                    records = json.loads("".join(lines))
+                    lines.clear()
+                    inventory.update(records)
+                    default_sink = inventory.default_sink
+                    prepared = None
+                    try:
+                        if default_sink is not None:
+                            prepared = _PreparedSelection(
+                                default_sink.object_id,
+                                default_sink.name,
+                                self._select_from_devices(default_sink, inventory.objects.values()),
+                            )
+                    except AudioRoutingError:
+                        pass
+                    self._prepared_selection = prepared
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        finally:
+            self._prepared_selection = None
 
     def _inspect(self, identifier: str) -> PipeWireObject:
         output = self._runner(["wpctl", "inspect", identifier])
@@ -224,6 +340,11 @@ class SystemAudioRouter:
         except (AudioRoutingError, json.JSONDecodeError, OSError, subprocess.SubprocessError) as error:
             raise AudioRoutingError("Could not inspect PipeWire audio routing") from error
 
+        return self._select_from_devices(default_sink, objects)
+
+    def _select_from_devices(
+        self, default_sink: PipeWireObject, objects: Collection[PipeWireObject]
+    ) -> AudioSelection:
         output_device_id = self._device_id(default_sink)
         if output_device_id is None:
             raise AudioRoutingError("The active output has no PipeWire device")
@@ -367,7 +488,24 @@ class SystemAudioRouter:
         self,
         on_route: Callable[[ActiveInputRoute], bool] | None = None,
     ) -> ActiveInputRoute:
-        selection = self.select()
+        # Recheck the live defaults. A monitor event may still be in flight,
+        # and changing the output does not always change the default input.
+        prepared = self._prepared_selection
+        previous = None
+        if prepared is not None and not prepared.selection.uses_system_default:
+            try:
+                sink = self._inspect("@DEFAULT_AUDIO_SINK@")
+                if sink.object_id == prepared.sink_id and sink.name == prepared.sink_name:
+                    current = self._inspect("@DEFAULT_AUDIO_SOURCE@")
+                    if (
+                        current.object_id == prepared.selection.source_id
+                        and current.name == prepared.selection.source_name
+                        and prepared == self._prepared_selection
+                    ):
+                        previous = current
+            except (AudioRoutingError, OSError, subprocess.SubprocessError):
+                pass
+        selection = prepared.selection if previous is not None else self.select()
         if selection.uses_system_default:
             route = ActiveInputRoute(selection)
             if on_route is not None and not on_route(route):
@@ -376,7 +514,8 @@ class SystemAudioRouter:
             return route
 
         try:
-            previous = self._inspect("@DEFAULT_AUDIO_SOURCE@")
+            if previous is None:
+                previous = self._inspect("@DEFAULT_AUDIO_SOURCE@")
             source_was_muted = self._source_muted(selection.source_id)
         except (AudioRoutingError, OSError, subprocess.SubprocessError) as error:
             raise AudioRoutingError(

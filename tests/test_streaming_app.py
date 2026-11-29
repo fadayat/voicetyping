@@ -387,6 +387,37 @@ class StreamingAppTests(unittest.TestCase):
             any("Qulaqlıq mikrofonu əlçatan deyil" in message for message in panel.messages)
         )
 
+    def test_default_input_opens_directly_then_retries_at_native_rate(self):
+        preferred_error = vt.sd.PortAudioError("Invalid sample rate", -9997)
+        streams = StreamFactory()
+        router = mock.Mock()
+
+        def open_input(**settings):
+            if settings["samplerate"] == 16000:
+                raise preferred_error
+            return streams(**settings)
+
+        with mock.patch.object(vt.sd, "InputStream", side_effect=open_input) as factory, mock.patch.object(
+            vt.sd, "query_devices", return_value={"default_samplerate": 48000}
+        ) as query:
+            app, _client, _panel, _ = self.make_app(stream_factory=factory, audio_router=router)
+
+            self.assertTrue(app.start_recording())
+
+            query.assert_called_once_with(kind="input")
+            self.assertEqual([call.kwargs["samplerate"] for call in factory.call_args_list], [16000, 48000])
+            self.assertEqual(app._capture_context.sample_rate, 48000)
+
+    def test_asynchronous_spool_error_does_not_block_transcription(self):
+        app, _client, _panel, _streams = self.make_app()
+        with mock.patch.object(app.recovery_store, "ensure_directory", side_effect=PermissionError):
+            self.assertTrue(app.start_recording())
+            self.record(app)
+            self.assertTrue(app.request_stop())
+            self.finish_worker(app)
+
+        self.copy.assert_called_once_with("batch result")
+
     def test_route_stays_active_until_recording_stops_and_combines_with_spool(self):
         route = mock.Mock()
         route.selection = SimpleNamespace(

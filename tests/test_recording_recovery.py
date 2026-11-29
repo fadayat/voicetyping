@@ -10,7 +10,7 @@ from unittest import mock
 import numpy as np
 
 from voicetyping import app as vt
-from voicetyping.recording_recovery import RecoveryStore
+from voicetyping.recording_recovery import RecordingSpool, RecoveryStore
 
 
 class FakePanel:
@@ -30,6 +30,140 @@ class FakeClient:
 
 
 class RecoveryStoreTests(unittest.TestCase):
+    def test_discard_removes_the_file_after_finish_already_returned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = RecoveryStore(Path(directory) / "recovery")
+            spool = store.start_spool()
+            spool.offer(b"\x01\x00" * 800)
+            raw = spool.finish()
+            self.assertTrue(raw.is_file())
+
+            spool.discard()
+
+            self.assertFalse(raw.exists())
+
+    def test_spool_open_collision_does_not_discard_existing_audio(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = Path(directory) / "existing.recording.pcm"
+            raw.write_bytes(b"existing audio")
+            spool = RecordingSpool(raw)
+
+            with self.assertRaises(FileExistsError):
+                spool.finish()
+            spool.discard()
+
+            self.assertEqual(raw.read_bytes(), b"existing audio")
+
+    def test_spool_queues_audio_while_directory_preparation_is_slow(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = RecoveryStore(Path(directory) / "recovery")
+            preparing = threading.Event()
+            continue_preparing = threading.Event()
+
+            def prepare_directory():
+                preparing.set()
+                if not continue_preparing.wait(timeout=2):
+                    raise TimeoutError("directory preparation was not released")
+                return RecoveryStore.ensure_directory(store)
+
+            store.ensure_directory = prepare_directory
+            started = time.monotonic()
+            spool = store.start_spool()
+            first = b"first chunk"
+            second = b"second chunk"
+
+            self.assertLess(time.monotonic() - started, 0.25)
+            self.assertTrue(preparing.wait(timeout=1))
+            spool.offer(first)
+            spool.offer(second)
+            self.assertFalse(spool.path.exists())
+
+            continue_preparing.set()
+            raw = spool.finish()
+
+            self.assertEqual(raw.read_bytes(), first + second)
+            self.assertEqual(os.stat(raw).st_mode & 0o777, 0o600)
+
+    def test_spool_reports_directory_preparation_failure_without_leaking_thread(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = RecoveryStore(Path(directory) / "recovery")
+            failure = OSError("recovery storage unavailable")
+
+            def fail_preparing_directory():
+                raise failure
+
+            store.ensure_directory = fail_preparing_directory
+            spool = store.start_spool()
+            spool.offer(b"audio queued before storage failure")
+
+            with self.assertRaisesRegex(OSError, "recovery storage unavailable"):
+                spool.finish()
+
+            self.assertFalse(spool._thread.is_alive())
+            self.assertFalse(spool.path.exists())
+
+    def test_discard_during_directory_preparation_skips_file_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = RecoveryStore(Path(directory) / "recovery")
+            preparing = threading.Event()
+            continue_preparing = threading.Event()
+
+            def prepare_directory():
+                preparing.set()
+                if not continue_preparing.wait(timeout=2):
+                    raise TimeoutError("directory preparation was not released")
+                return RecoveryStore.ensure_directory(store)
+
+            store.ensure_directory = prepare_directory
+            spool = store.start_spool()
+            self.assertTrue(preparing.wait(timeout=1))
+            with mock.patch.object(spool._thread, "join", lambda timeout=None: None):
+                spool.discard()
+
+            self.assertTrue(spool._thread.is_alive())
+            continue_preparing.set()
+            threading.Thread.join(spool._thread, timeout=1)
+
+            self.assertFalse(spool._thread.is_alive())
+            self.assertFalse(spool.path.exists())
+
+    def test_discard_after_finish_timeout_removes_file_when_writer_closes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = RecoveryStore(Path(directory) / "recovery")
+            writing = threading.Event()
+            continue_writing = threading.Event()
+
+            def pause_fsync(_descriptor):
+                writing.set()
+                if not continue_writing.wait(timeout=2):
+                    raise TimeoutError("file sync was not released")
+
+            monotonic_calls = 0
+
+            def advancing_monotonic():
+                nonlocal monotonic_calls
+                monotonic_calls += 1
+                return 0.0 if monotonic_calls == 1 else float(monotonic_calls)
+
+            with mock.patch("voicetyping.recording_recovery.os.fsync", pause_fsync), mock.patch(
+                "voicetyping.recording_recovery.time.monotonic", advancing_monotonic
+            ):
+                spool = store.start_spool()
+                spool.offer(b"audio queued before discard")
+                self.assertTrue(writing.wait(timeout=1))
+                with mock.patch.object(
+                    spool._thread, "join", lambda timeout=None: None
+                ):
+                    spool.discard()
+
+                self.assertTrue(spool._thread.is_alive())
+                self.assertTrue(spool.path.exists())
+                continue_writing.set()
+                threading.Thread.join(spool._thread, timeout=1)
+
+            self.assertFalse(spool._thread.is_alive())
+            self.assertFalse(spool.path.exists())
+
     def test_permissions_and_interrupted_spool_recovery(self):
         with tempfile.TemporaryDirectory() as directory:
             store = RecoveryStore(Path(directory) / "recovery")
