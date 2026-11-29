@@ -897,6 +897,8 @@ class AppStateTests(unittest.TestCase):
         self.assertEqual(calls[0]["model"], vt.TRANSCRIPTION_MODEL)
         self.assertEqual(calls[1]["model"], vt.FALLBACK_MODELS[0])
         self.assertIn("code-switching", calls[1]["contents"][0])
+        self.assertIn("az-AZ, en-US", calls[1]["contents"][0])
+        self.assertIn("GitHub", calls[1]["contents"][0])
         self.assertEqual(app.last_text, "Salam fallback.")
         self.assertEqual(app.state, "idle")
 

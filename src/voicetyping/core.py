@@ -22,10 +22,6 @@ SILENCE_PEAK_THRESHOLD = 64
 REQUEST_TIMEOUT_MS = 60_000
 TRANSCRIPTION_MODEL = "gemini-3.5-transcribe"
 FALLBACK_MODELS = (
-    "gemini-3.8-flash",
-    "gemini-3.7-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash",
     "gemini-2.5-flash",
     "gemini-3.1-flash-lite",
     "gemini-flash-latest",
@@ -256,13 +252,24 @@ def transcribe_audio(
                     ),
                 )
             else:
-                prompt = (
+                prompt_parts = [
                     "Accurately transcribe the spoken audio verbatim. "
                     "Return ONLY the transcribed speech. Do not add commentary, "
                     "conversational replies, explanations, formatting, or quotation marks. "
                     "Preserve code-switching and English technical terms exactly as spoken. "
                     "If no speech is heard, return nothing."
-                )
+                ]
+                if language_codes:
+                    prompt_parts.append(
+                        "Expected spoken language(s): " + ", ".join(language_codes) + "."
+                    )
+                if custom_vocabulary:
+                    prompt_parts.append(
+                        "Preferred spelling for technical terms if spoken: "
+                        + ", ".join(tuple(custom_vocabulary)[:100])
+                        + "."
+                    )
+                prompt = " ".join(prompt_parts)
                 response = client.models.generate_content(
                     model=model_name,
                     contents=[prompt, audio_part],
@@ -358,11 +365,30 @@ class _StatefulLinearResampler:
         self.input_frames = 0
         self.next_output_index = 0
         self.previous_sample: np.int16 | None = None
+        self._tap_count = (
+            max(2, min(8, int(round(self.input_rate / self.output_rate))))
+            if self.input_rate > self.output_rate
+            else 1
+        )
+        self._raw_tail: np.ndarray | None = None
 
     def process(self, audio: np.ndarray) -> bytes:
         samples = np.asarray(audio, dtype=np.int16).reshape(-1)
         if samples.size == 0:
             return b""
+        if self._tap_count > 1:
+            if self._raw_tail is None:
+                self._raw_tail = np.full(
+                    self._tap_count - 1, samples[0], dtype=np.int16
+                )
+            padded = np.concatenate((self._raw_tail, samples))
+            self._raw_tail = padded[-(self._tap_count - 1) :].copy()
+            acc = np.zeros(samples.size, dtype=np.int32)
+            for offset in range(self._tap_count):
+                acc += padded[offset : offset + samples.size].astype(np.int32)
+            samples = np.clip(
+                np.rint(acc / float(self._tap_count)), -32768, 32767
+            ).astype(np.int16)
         chunk_start = self.input_frames
         chunk_end = chunk_start + samples.size
         if self.previous_sample is None:

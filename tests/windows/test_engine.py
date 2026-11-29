@@ -219,6 +219,30 @@ class CoreTests(unittest.TestCase):
         self.assertEqual([call["model"] for call in calls], [core.TRANSCRIPTION_MODEL, "secondary-model"])
         self.assertIn("code-switching", calls[1]["contents"][0])
 
+    def test_fallback_prompt_includes_language_and_vocabulary_hints(self):
+        calls = []
+
+        class QuotaClient(FakeClient):
+            def generate_content(self, **kwargs):
+                calls.append(kwargs)
+                if kwargs["model"] == core.TRANSCRIPTION_MODEL:
+                    error = RuntimeError("RESOURCE_EXHAUSTED")
+                    error.code = 429
+                    raise error
+                return SimpleNamespace(text="fallback text")
+
+        app = self.make_app(
+            QuotaClient(),
+            fallback_models=("secondary-model",),
+            language_codes=("az-AZ", "en-US"),
+            custom_vocabulary=("fallback", "GitHub"),
+        )
+        text = app._batch_transcribe(np.full(5000, 500, dtype=np.int16))
+        self.assertEqual(text, "fallback text")
+        prompt = calls[1]["contents"][0]
+        self.assertIn("az-AZ, en-US", prompt)
+        self.assertIn("fallback, GitHub", prompt)
+
     def test_native_rate_capture_streams_16khz_and_batches_original_rate(self):
         class Live:
             def __init__(self):

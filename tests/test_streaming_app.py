@@ -260,6 +260,22 @@ class StreamingAppTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual(len(np.frombuffer(actual, dtype="<i2")), 3_200)
 
+    def test_native_rate_resampler_attenuates_nyquist_alias(self):
+        tone_16k = np.rint(
+            np.cos(2.0 * np.pi * np.arange(4_800) / 3.0) * 10_000.0
+        ).astype(np.int16)
+        resampler = vt._StatefulLinearResampler(48_000, 16_000)
+        whole = np.frombuffer(resampler.process(tone_16k), dtype="<i2")
+
+        split = vt._StatefulLinearResampler(48_000, 16_000)
+        chunked = np.frombuffer(
+            split.process(tone_16k[:1_333]) + split.process(tone_16k[1_333:]),
+            dtype="<i2",
+        )
+
+        np.testing.assert_array_equal(chunked, whole)
+        self.assertLessEqual(int(np.max(np.abs(whole[1:]))), 5)
+
     def test_native_rate_live_failure_batches_original_audio_and_sample_rate(self):
         live = FakeLiveSession(result=None)
         app, _client, _panel, _streams = self.make_app(
