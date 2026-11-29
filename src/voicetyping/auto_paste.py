@@ -30,6 +30,10 @@ TERMINAL_EXECUTABLES = frozenset({
     "yakuake", "alacritty", "kitty", "foot", "footclient", "wezterm-gui",
     "xterm", "uxterm", "urxvt", "urxvtd", "lxterminal", "terminology",
 })
+DESKTOP_SHELL_EXECUTABLES = frozenset({
+    "gnome-shell", "mutter-x11-frames", "kwin_wayland", "kwin_x11",
+    "plasmashell", "xfwm4",
+})
 
 
 def _connect_accessibility_bus(Gio, timeout_ms):
@@ -53,6 +57,25 @@ def _load_gio_modules():
     return Gio, GLib
 
 
+def _is_desktop_shell_pid(pid: int) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        if (Path("/proc") / str(pid) / "exe").readlink().name in DESKTOP_SHELL_EXECUTABLES:
+            return True
+    except OSError:
+        pass
+    try:
+        return (
+            (Path("/proc") / str(pid) / "comm")
+            .read_text(encoding="utf-8", errors="replace")
+            .strip()
+            in DESKTOP_SHELL_EXECUTABLES
+        )
+    except OSError:
+        return False
+
+
 def _active_application_pids() -> frozenset[int]:
     """Query shallow window states and process IDs, never titles or text.
 
@@ -60,6 +83,7 @@ def _active_application_pids() -> frozenset[int]:
     There is no tree traversal below top-level windows and no fixed sleep. An
     unavailable, slow, or unusually large accessibility tree is inconclusive.
     """
+    Gio, GLib = _load_gio_modules()
     deadline = time.monotonic() + FOCUS_LOOKUP_SECONDS
 
     def timeout_ms():
@@ -69,7 +93,6 @@ def _active_application_pids() -> frozenset[int]:
         return min(20, remaining)
 
     timeout_ms()
-    Gio, GLib = _load_gio_modules()
     connection = _connect_accessibility_bus(Gio, timeout_ms())
     try:
         def call(name, path, interface, method, parameters=None):
@@ -99,12 +122,36 @@ def _active_application_pids() -> frozenset[int]:
                         "org.freedesktop.DBus", "GetConnectionUnixProcessID",
                         GLib.Variant("(s)", (window_name,)),
                     ))
+        if len(active) > 1:
+            non_shell = frozenset(pid for pid in active if not _is_desktop_shell_pid(pid))
+            if non_shell:
+                return non_shell
         return frozenset(active)
     finally:
         try:
             connection.close_sync(None)
         except Exception:
             pass
+
+
+def _is_gnome_screen_locked() -> bool:
+    try:
+        Gio, _GLib = _load_gio_modules()
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        result = bus.call_sync(
+            "org.gnome.ScreenSaver",
+            "/org/gnome/ScreenSaver",
+            "org.gnome.ScreenSaver",
+            "GetActive",
+            None,
+            None,
+            Gio.DBusCallFlags.NO_AUTO_START,
+            200,
+            None,
+        )
+        return bool(result.unpack()[0])
+    except Exception:
+        return False
 
 
 def is_terminal_focused() -> bool:
@@ -126,11 +173,70 @@ def is_terminal_focused() -> bool:
 class AutomaticPaste:
     """Prepare before copying: wl-copy can temporarily change keyboard focus."""
 
+    def __init__(self, *, allow_portal_fallback: bool = False):
+        self._allow_portal_fallback = allow_portal_fallback
+        self._lock = threading.Lock()
+        self._fallback = None
+        self._fallback_attempted = False
+        try:
+            _load_gio_modules()
+        except Exception:
+            pass
+
+    def _get_portal_fallback(self):
+        with self._lock:
+            if self._fallback is not None:
+                return None if self._fallback._disabled else self._fallback
+            if self._fallback_attempted:
+                return None
+        if _is_gnome_screen_locked():
+            return None
+        with self._lock:
+            if self._fallback is not None:
+                return None if self._fallback._disabled else self._fallback
+            if self._fallback_attempted:
+                return None
+            self._fallback_attempted = True
+        keyboard = None
+        try:
+            from .xdg_portal import RemoteDesktopKeyboard
+
+            keyboard = RemoteDesktopKeyboard()
+            if not keyboard.start():
+                keyboard.close()
+                return None
+            fallback = PortalAutomaticPaste(keyboard)
+        except Exception:
+            if keyboard is not None:
+                keyboard.close()
+            return None
+        with self._lock:
+            self._fallback = fallback
+        return fallback
+
+    def _paste(self, *, terminal: bool = False):
+        try:
+            paste_clipboard(terminal=terminal)
+        except Exception:
+            if not self._allow_portal_fallback:
+                raise
+            fallback = self._get_portal_fallback()
+            if fallback is None:
+                raise
+            fallback._paste(terminal=terminal)
+
     def prepare(self):
-        return partial(paste_clipboard, terminal=is_terminal_focused())
+        return partial(self._paste, terminal=is_terminal_focused())
 
     def __call__(self):
         self.prepare()()
+
+    def close(self):
+        with self._lock:
+            fallback = self._fallback
+            self._fallback = None
+        if fallback is not None:
+            fallback.close()
 
 
 class _MutterKeyboard:

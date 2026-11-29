@@ -211,6 +211,88 @@ class FocusMetadataTests(unittest.TestCase):
         connection.call_sync.assert_called_once()
         connection.close_sync.assert_called_once_with(None)
 
+    def test_slow_gio_import_does_not_exhaust_focus_lookup_budget(self):
+        connection = mock.Mock()
+        connection.call_sync.side_effect = [
+            self.reply([(':1.1', '/app')]),
+            self.reply([(':1.1', '/window')]),
+            self.reply([ap.ACTIVE_STATE_MASK, 0]),
+            self.reply(456),
+        ]
+        current_time = 100.0
+
+        def fake_monotonic():
+            nonlocal current_time
+            current_time += 0.005
+            return current_time
+
+        def slow_gio_import():
+            nonlocal current_time
+            current_time += 0.500  # Exceeds FOCUS_LOOKUP_SECONDS (0.08s) if budgeted.
+            return mock.Mock(), mock.Mock()
+
+        with mock.patch.object(ap, "_load_gio_modules", side_effect=slow_gio_import), \
+                mock.patch.object(ap.time, "monotonic", side_effect=fake_monotonic), \
+                mock.patch.object(ap, "_connect_accessibility_bus", return_value=connection):
+            self.assertEqual(ap._active_application_pids(), frozenset({456}))
+        connection.close_sync.assert_called_once_with(None)
+
+    def test_active_desktop_shell_window_is_filtered_so_focused_terminal_wins(self):
+        connection = mock.Mock()
+        connection.call_sync.side_effect = [
+            self.reply([(':1.1', '/shell'), (':1.2', '/ptyxis')]),
+            self.reply([(':1.1', '/shell_win')]),
+            self.reply([ap.ACTIVE_STATE_MASK, 0]),
+            self.reply(100),
+            self.reply([(':1.2', '/ptyxis_win')]),
+            self.reply([ap.ACTIVE_STATE_MASK, 0]),
+            self.reply(200),
+        ]
+
+        def fake_readlink(path):
+            if str(path) == "/proc/100/exe":
+                return Path("/usr/bin/gnome-shell")
+            if str(path) == "/proc/200/exe":
+                return Path("/usr/bin/ptyxis")
+            raise OSError("unexpected")
+
+        with self.gio_modules(), \
+                mock.patch.object(ap, "_connect_accessibility_bus", return_value=connection), \
+                mock.patch.object(ap.Path, "readlink", fake_readlink):
+            self.assertTrue(ap.is_terminal_focused())
+
+
+class GnomePortalFallbackTests(unittest.TestCase):
+    def test_unlocked_gnome_falls_back_to_portal_when_mutter_fails(self):
+        keyboard = mock.Mock()
+        keyboard.start.return_value = True
+        with mock.patch.object(ap, "_load_gio_modules"), \
+                mock.patch.object(ap, "is_terminal_focused", return_value=True), \
+                mock.patch.object(ap, "paste_clipboard", side_effect=RuntimeError("inhibited")), \
+                mock.patch.object(ap, "_is_gnome_screen_locked", return_value=False), \
+                mock.patch("voicetyping.xdg_portal.RemoteDesktopKeyboard", return_value=keyboard):
+            action = ap.AutomaticPaste(allow_portal_fallback=True)
+            prepared = action.prepare()
+            prepared()
+            action.close()
+
+        keyboard.start.assert_called_once_with()
+        keyboard.paste.assert_called_once_with(terminal=True)
+        keyboard.close.assert_called_once_with()
+
+    def test_locked_gnome_does_not_open_portal_when_mutter_fails(self):
+        with mock.patch.object(ap, "_load_gio_modules"), \
+                mock.patch.object(ap, "is_terminal_focused", return_value=False), \
+                mock.patch.object(ap, "paste_clipboard", side_effect=RuntimeError("inhibited")), \
+                mock.patch.object(ap, "_is_gnome_screen_locked", return_value=True), \
+                mock.patch("voicetyping.xdg_portal.RemoteDesktopKeyboard") as portal_cls:
+            action = ap.AutomaticPaste(allow_portal_fallback=True)
+            prepared = action.prepare()
+            with self.assertRaisesRegex(RuntimeError, "inhibited"):
+                prepared()
+
+        portal_cls.assert_not_called()
+
 
 class InputSessionCleanupTests(unittest.TestCase):
     def test_close_stops_session_and_closes_dedicated_connection(self):

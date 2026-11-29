@@ -21,6 +21,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         })
         with mock.patch("voicetyping.auto_paste.AutomaticPaste") as backend:
             self.assertIs(build_paste_action(environment=environment), backend.return_value)
+        backend.assert_called_once_with(allow_portal_fallback=True)
 
     def test_x11_uses_native_keyboard_paste_backend(self):
         environment = detect_desktop_environment({

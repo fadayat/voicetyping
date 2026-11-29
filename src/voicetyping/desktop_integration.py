@@ -33,9 +33,13 @@ def build_paste_action(
 
         return X11AutomaticPaste()
     if session.is_gnome:
+        if portal_keyboard is not None:
+            from .auto_paste import PortalAutomaticPaste
+
+            return PortalAutomaticPaste(portal_keyboard)
         from .auto_paste import AutomaticPaste
 
-        return AutomaticPaste()
+        return AutomaticPaste(allow_portal_fallback=session.is_wayland)
     if session.is_wayland and portal_keyboard is not None:
         from .auto_paste import PortalAutomaticPaste
 

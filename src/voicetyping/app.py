@@ -1753,6 +1753,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Unknown argument: {argv[0]}")
         return 2
 
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(line_buffering=True)
+            except Exception:
+                pass
+
     previous_usr1_handler = signal.getsignal(signal.SIGUSR1)
     pending_toggles = 0
 
