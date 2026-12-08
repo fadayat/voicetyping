@@ -38,6 +38,10 @@ connection, and your own [Gemini API key](https://aistudio.google.com/).
 
 ### Download a ready package
 
+Open the [latest published desktop release](https://github.com/fadayat/voicetyping/releases/latest).
+For Linux, save the package and its matching `.sha256` file in a new directory,
+then run the commands below from that directory.
+
 **Windows 10/11 on x86_64:**
 
 Download the Windows ZIP from a project release, verify `SHA256SUMS.txt`,
@@ -48,16 +52,16 @@ details.
 **Ubuntu 24.04 on x86_64:**
 
 ```bash
-wget https://github.com/fadayat/voicetyping/releases/download/v2.4.0/voicetyping_2.4.0-1_ubuntu24.04_amd64.deb
-sudo apt install ./voicetyping_2.4.0-1_ubuntu24.04_amd64.deb
+sha256sum --check voicetyping_*_ubuntu24.04_amd64.deb.sha256
+sudo apt install ./voicetyping_*_ubuntu24.04_amd64.deb
 ```
 
 **Other modern x86_64 Linux distributions:**
 
 ```bash
-wget https://github.com/fadayat/voicetyping/releases/download/v2.4.0/VoiceTyping-2.4.0-x86_64.AppImage
+sha256sum --check VoiceTyping-*-x86_64.AppImage.sha256
 mkdir -p ~/.local/bin
-install -m 0755 VoiceTyping-2.4.0-x86_64.AppImage ~/.local/bin/VoiceTyping.AppImage
+install -m 0755 ./VoiceTyping-*-x86_64.AppImage ~/.local/bin/VoiceTyping.AppImage
 ~/.local/bin/VoiceTyping.AppImage
 ```
 

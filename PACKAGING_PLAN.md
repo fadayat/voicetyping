@@ -1,9 +1,32 @@
-# VoiceTyping 2.3.0 Packaging Plan
+# VoiceTyping packaging and release gates
 
 This document tracks the move to one Python source package. Developer runs,
 AppImage builds, and Ubuntu packages must install the same wheel.
 
-## Phase status
+## Current candidate · v2.4.0
+
+Source under test is `2caf4df` on local `main`. The public desktop release
+is [v2.3.2](https://github.com/fadayat/voicetyping/releases/tag/v2.3.2)
+at `6a97611`. The five subsequent local commits include the version bump.
+
+| Gate | Result for 2.4.0 |
+| --- | --- |
+| Source | Passed the lock/export comparison, compilation, 237 application tests and the 55-test Windows suite (four platform-specific skips). |
+| Wheel | Passed isolated module and entry-point checks. The installer ran twice against the same wheel in an isolated home, preserving configuration and rollback releases. |
+| Ubuntu package | Built the amd64 package on Ubuntu 24.04 from the tested wheel. Its checksum, metadata, contents, clean apt installation and installed `VoiceTyping 2.4.0` command passed. |
+| AppImage | Pending the CI build from the tested wheel, checksum, normal and extract-and-run launches, static runtime check and update metadata. |
+| Windows | Pending Windows runner checks for the portable ZIP, installer, packaged self-test and install/upgrade/uninstall for this commit. |
+| Desktop smoke | Pending on the packaged candidate. Check tray/overlay, rapid and held F8, built-in/USB/Bluetooth microphones and mute restoration, mixed Azerbaijani/English dictation, terminal paste, offline recovery, shortcut and autostart. |
+| Publication | Pending artifact and desktop checks, then draft review against checksums. |
+
+Local SHA-256 values from this verification run:
+
+```text
+4cd9b2ef1f1c64e2de0c44e81caca6f0bb9e4b88d4ddaf2a824ad79d9b6b02c7  voicetyping-2.4.0-py3-none-any.whl
+d106037b121bf9cf381a6011b0781aa640f65953ae3dbdd08c0efd8f93d899ae  voicetyping_2.4.0-1_ubuntu24.04_amd64.deb
+```
+
+## Historical v2.3.0 phase status
 
 | Phase | Status | Checkpoint | Latest checkpoint commit | Next step |
 | --- | --- | --- | --- | --- |
@@ -53,7 +76,7 @@ AppImage builds, and Ubuntu packages must install the same wheel.
 - AppImage checksum, normal launch, extract-and-run, and static runtime checks
   pass.
 - `.deb` metadata, contents, clean Ubuntu install, and `--version` checks pass.
-- AppImage and `.deb` both report `2.3.0` and contain the same wheel's package.
+- AppImage and `.deb` both report the candidate version and contain the same wheel's package.
 - Manual smoke test covers checksum, launch/tray, F8 start/stop, built-in and
   USB/Bluetooth microphones, successful transcription, offline failure and
   later recovery, autostart, and shortcut behavior.
