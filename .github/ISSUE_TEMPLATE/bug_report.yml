@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a reproducible problem on Linux or Windows
+title: "[Bug]: "
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste API keys, private audio recordings, transcripts, or personal filesystem paths. Report security issues via the repository Security tab.
+
+  - type: input
+    id: version
+    attributes:
+      label: VoiceTyping version
+      placeholder: 2.3.2
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and desktop session
+      placeholder: Fedora 44 (GNOME Wayland) or Windows 11 x64
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps and expected vs actual behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostics
+      description: Output of `voicetyping --version` or `--audio-info` with any personal details removed.

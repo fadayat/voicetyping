@@ -227,11 +227,17 @@ that same wheel. Build and test the Windows ZIP on Windows x64 with
 from `uv.lock` for Linux package builders. GTK3, Cairo, GObject, Tkinter,
 PortAudio, and clipboard tools remain Linux system dependencies. See [DESIGN.md](DESIGN.md)
 for the internal design, [HARNESS.md](HARNESS.md) for build checks, and
-[PACKAGING_PLAN.md](PACKAGING_PLAN.md) for v2.3 release gates.
+[PACKAGING_PLAN.md](PACKAGING_PLAN.md) for release gates.
 
 On a non-GNOME Wayland desktop, `uv run python tests/manual_wayland_portal_smoke.py`
 checks portal permission, the `F8` binding, and clipboard paste in a focused
 test field. It uses a fixed test phrase and needs no microphone or API key.
+
+## Contributing and security
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request.
+For security or privacy disclosures, follow [SECURITY.md](SECURITY.md) rather
+than opening a public issue.
 
 ## License
 
