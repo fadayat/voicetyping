@@ -2,23 +2,19 @@
 
 ## Supported Versions
 
-Security fixes target the latest published release and the `main` branch.
+Security fixes target `main` and the latest published Desktop and Android releases.
 
 ## Reporting a Vulnerability
 
-Do not open a public issue for a suspected security or privacy vulnerability. Use GitHub's **Report a vulnerability** option in the repository's Security tab and include:
+Do not open a public issue for a security or privacy vulnerability. Use GitHub's **Report a vulnerability** option in the repository's Security tab with affected platform/version, steps to reproduce, and sanitized proof of concept.
 
-- Affected version and platform (Linux distro/session or Windows version)
-- Reproduction steps and impact
-- Minimal sanitized proof of concept
-
-Never include real Gemini API keys, private audio recordings, transcripts, or personal configuration files.
+Never attach real Gemini API keys, private recordings, transcripts, or signing keystores.
 
 ## Credential and Data Handling
 
-- VoiceTyping never requires an API key in source files, tests, CI workflows, or packaged installers.
-- On Linux, API keys are stored via `libsecret` (`secret-tool`) and optionally in `~/.config/voicetyping/config.json` (`0600`) unless `"keyring_only": true` is enabled.
-- On Windows, API keys are stored in Windows Credential Manager.
-- Failed-recording recovery files are temporary and restricted to owner-only permissions. See [PRIVACY.md](PRIVACY.md) for the complete data flow.
+- VoiceTyping never requires API keys in source files, tests, CI workflows, or packaged installers.
+- **Linux:** Keys are stored in `libsecret` (`secret-tool`) and optionally `~/.config/voicetyping/config.json` (`0600`) unless `"keyring_only": true` is set.
+- **Windows:** Keys are stored in Windows Credential Manager.
+- **Android:** Keys are encrypted with Android Keystore AES-GCM; password fields block recording/insertion and failed audio stays only in volatile RAM for single-field retry.
 
-If a credential is accidentally committed or exposed, revoke it immediately in Google AI Studio; removing it in a later commit does not purge Git history.
+If a credential is exposed, revoke it immediately in Google AI Studio.

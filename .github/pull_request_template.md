@@ -4,11 +4,11 @@ Describe what changed and why.
 
 ## Verification
 
-- [ ] `uv run --locked python scripts/release_harness.py source`
-- [ ] Tested target platform behavior (Linux X11/Wayland or Windows)
+- [ ] Desktop (`uv run --locked python scripts/release_harness.py source`) if Python/Linux/Windows code changed
+- [ ] Android (`cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug`) if `android/` changed
 
 ## Safety and privacy
 
-- [ ] No API keys, private recordings, transcripts, or personal paths included
-- [ ] Privacy guarantees in `PRIVACY.md` preserved
-- [ ] Documentation (`README.md`, `CHANGELOG.md`) updated if user-visible behavior changed
+- [ ] No API keys, private recordings, transcripts, signing files, or personal paths included
+- [ ] Privacy guarantees (`PRIVACY.md` / `android/PRIVACY.md`) preserved
+- [ ] Relevant documentation updated if user-visible behavior changed

@@ -3,8 +3,14 @@ name: Android CI
 on:
   push:
     branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 permissions:
@@ -19,6 +25,9 @@ jobs:
     name: Test, lint, and assemble
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
 
     steps:
       - name: Check out source
