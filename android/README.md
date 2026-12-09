@@ -12,7 +12,7 @@ Android module (`v3.1.1`) of [VoiceTyping](../README.md), built on `InputMethodS
 
 ## Download & setup
 
-- **Public beta (`v2.0.2`):** [Archived Android releases](https://github.com/fadayat/voicetyping-android/releases/latest) (`az.fadayat.voicetyping.debug`).
+- **Public beta (`v2.0.2`):** [Download APK](https://github.com/fadayat/voicetyping/releases/tag/android-v2.0.2) (`az.fadayat.voicetyping.debug`).
 - **v3.1.1 source (`android/`):** Uses `az.fadayat.voicetyping` with a separate signing key and can coexist with `v2.0.2`.
 
 1. Install the APK, open **VoiceTyping**, and save your own [Gemini API key](https://aistudio.google.com/).

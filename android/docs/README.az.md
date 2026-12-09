@@ -2,7 +2,7 @@
 
 [Əsas README](../README.md)
 
-[Ən son Android beta APK-sını endir](https://github.com/fadayat/voicetyping-android/releases/latest). Cari buraxılış v2.0.2-dir və test üçün debug imzalıdır.
+[Ən son Android beta APK-sını endir](https://github.com/fadayat/voicetyping/releases/tag/android-v2.0.2). Cari buraxılış v2.0.2-dir və test üçün debug imzalıdır.
 
 VoiceTyping Android üçün səsli klaviaturadır. Gboard-u aktiv saxla. Diktə bitəndə mətn birbaşa yazdığın xanaya əlavə olunur.
 

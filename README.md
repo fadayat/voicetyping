@@ -46,7 +46,7 @@ Requires your own [Gemini API key](https://aistudio.google.com/).
 
 ## Android quick start
 
-VoiceTyping for Android lives in [`android/`](android/) (`v3.1.1` source; historical `v2.0.2` beta APK on [voicetyping-android](https://github.com/fadayat/voicetyping-android/releases/latest)).
+VoiceTyping for Android lives in [`android/`](android/) (`v3.1.1` source; `v2.0.2` beta APK in [Releases](https://github.com/fadayat/voicetyping/releases/tag/android-v2.0.2)).
 
 ```bash
 cd android
