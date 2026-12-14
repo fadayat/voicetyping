@@ -1,30 +1,80 @@
 # VoiceTyping packaging and release gates
 
-This document tracks the move to one Python source package. Developer runs,
-AppImage builds, and Ubuntu packages must install the same wheel.
+## Release candidates on 2026-12-14
 
-## Current candidate · v2.4.0
+Local `main` and `origin/main` both pointed to [`75b0c23`](https://github.com/fadayat/voicetyping/commit/75b0c230908c098c02dd0a54ea10e32158100bd6)
+when verification began. The monorepo has two release tracks. Neither candidate
+has been tagged.
 
-Source under test is `2caf4df` on local `main`. The public desktop release
-is [v2.3.2](https://github.com/fadayat/voicetyping/releases/tag/v2.3.2)
-at `6a97611`. The five subsequent local commits include the version bump.
+| Candidate | Source and packaging | Published download |
+| --- | --- | --- |
+| Desktop `v2.4.0` | Linux and shared Python code in [src/voicetyping/](src/voicetyping/), Windows integration in [src/voicetyping/windows/](src/voicetyping/windows/). Linux packages consume one tested wheel. Windows builds from the same commit with the Windows extra. | [v2.3.2](https://github.com/fadayat/voicetyping/releases/tag/v2.3.2) |
+| Android `android-v3.1.1` | The Gradle project in [android/](android/) sets `versionName = "3.1.1"` and `versionCode = 16`. | [android-v2.0.2 beta APK](https://github.com/fadayat/voicetyping/releases/tag/android-v2.0.2) |
 
-| Gate | Result for 2.4.0 |
+### Verified on `75b0c23`
+
+| Local gate | Result |
 | --- | --- |
-| Source | Passed the lock/export comparison, compilation, 237 application tests and the 55-test Windows suite (four platform-specific skips). |
-| Wheel | Passed isolated module and entry-point checks. The installer ran twice against the same wheel in an isolated home, preserving configuration and rollback releases. |
-| Ubuntu package | Built the amd64 package on Ubuntu 24.04 from the tested wheel. Its checksum, metadata, contents, clean apt installation and installed `VoiceTyping 2.4.0` command passed. |
-| AppImage | Pending the CI build from the tested wheel, checksum, normal and extract-and-run launches, static runtime check and update metadata. |
-| Windows | Pending Windows runner checks for the portable ZIP, installer, packaged self-test and install/upgrade/uninstall for this commit. |
-| Desktop smoke | Pending on the packaged candidate. Check tray/overlay, rapid and held F8, built-in/USB/Bluetooth microphones and mute restoration, mixed Azerbaijani/English dictation, terminal paste, offline recovery, shortcut and autostart. |
-| Publication | Pending artifact and desktop checks, then draft review against checksums. |
+| `uv run --locked python scripts/release_harness.py source` | Lock and requirements export matched. Compilation and 237 application tests passed. The Windows suite ran 55 tests on Linux with 49 passes and 6 skips (4 Windows-only and 2 requiring a Tk display). |
+| `uv build --wheel` and the `release_harness.py wheel` gate | A clean install passed module discovery, imports, `voicetyping --version` and `voicetyping-toggle --help`. Two installer runs in one temporary home preserved private configuration and two rollback releases. The archive also contained all seven Windows modules. |
+| `cd android && ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug` | JDK 21, SDK 34 and Gradle 8.11.1. All 78 JVM tests passed with zero skips. Lint reported 0 errors and 18 warnings. The build produced `3.1.1-debug` (code 16) in 1m 8s, with all 62 tasks executed. |
 
-Local SHA-256 values from this verification run:
+The wheel and Android build used a clean temporary export of the commit.
+The harness received the new wheel's path through `--wheel`. This SHA-256
+identifies only the local wheel. Each release run generates its own checksums.
 
 ```text
-4cd9b2ef1f1c64e2de0c44e81caca6f0bb9e4b88d4ddaf2a824ad79d9b6b02c7  voicetyping-2.4.0-py3-none-any.whl
-d106037b121bf9cf381a6011b0781aa640f65953ae3dbdd08c0efd8f93d899ae  voicetyping_2.4.0-1_ubuntu24.04_amd64.deb
+a15a58878706f6a3a834b21546fbb90e6f53bc304caf43edbbb9908d9ff5ab48  voicetyping-2.4.0-py3-none-any.whl
 ```
+
+GitHub Actions passed [source and wheel checks](https://github.com/fadayat/voicetyping/actions/runs/48316314571),
+[Windows packaging](https://github.com/fadayat/voicetyping/actions/runs/48316315002)
+and [Android debug CI](https://github.com/fadayat/voicetyping/actions/runs/48316314642)
+on this commit. Windows CI built the ZIP and installer and verified installation,
+self-test, mutex protection, reinstall, startup cleanup and uninstall. The earlier
+Ubuntu package check on `2caf4df` applies only to that older build.
+
+### Before tagging `v2.4.0`
+
+1. Confirm source, wheel and Windows CI on the chosen commit. Run
+   [Build release artifacts](.github/workflows/release-artifacts.yml) on that
+   commit without publishing. Check the wheel digest, the AppImage checksum,
+   normal and extract-and-run startup, static runtime and `.zsync` file.
+   Verify the Ubuntu 24.04 amd64 `.deb` checksum, metadata, contents, clean
+   installation and version. Both Linux packages must use the same tested wheel.
+   Verify the Windows ZIP and installer against `SHA256SUMS.txt`.
+2. Test the packaged apps on real desktops. On Linux check tray and overlay,
+   quick and held F8, built-in, USB and Bluetooth microphones, mute restoration,
+   Azerbaijani and English dictation, terminal paste, offline recovery, shortcuts
+   and autostart. On [Windows](docs/WINDOWS.md) check microphone capture, Live
+   transcription and paste into the focused application.
+3. Review the [changelog](CHANGELOG.md), checksums and smoke results before
+   approving the tag. The [desktop tag workflow](.github/workflows/release-tag.yml)
+   verifies the version and rebuilds the packages for a draft. Review that
+   draft and its new checksums before publishing.
+
+### Before tagging `android-v3.1.1`
+
+1. Confirm [Android CI](.github/workflows/android.yml) on the chosen commit.
+   Run `connectedDebugAndroidTest`, `lintVitalRelease` and `assembleRelease`
+   from `android/` with release signing configured locally for the release build.
+   Verify the minified APK's signature, package, version, IME declaration,
+   permissions and SHA-256. Check for embedded credentials.
+2. Follow the [device checklist](android/HARNESS.md) on the signed APK. Check
+   setup alongside the beta, microphone and Bluetooth routing, Live dictation,
+   cancellation, retry, editor-specific Undo, password fields and keyboard switching.
+3. Finalize the [Android release notes](android/CHANGELOG.md) and review the
+   signed APK and checksum before approving the tag. Android CI builds debug
+   only. The desktop `v*` workflow does not handle `android-*` tags, so Android
+   packaging and publication require separate review.
+
+## Historical desktop checkpoints
+
+PR #5 merged in `baecb0a`. The following notes preserve the v2.3.0 work as
+recorded at the time. The release gates above supersede the old action lists.
+
+<details>
+<summary>v2.3.0 implementation, packaging and pre-merge checks</summary>
 
 ## Historical v2.3.0 phase status
 
@@ -197,8 +247,7 @@ authorized.
 - [x] Push the ELF bootstrap fix and retrigger the PR label gate.
 - [x] Pass wheel, AppImage, and `.deb` validation in run `43822778205`; confirm
   the draft-release job is skipped.
-- [x] Download all artifacts to
-  `/home/fadayat/Downloads/VoiceTyping-v2.3.0-candidate-43822778205`.
+- [x] Download all artifacts from run `43822778205`.
 - [x] Verify all SHA-256 files and pass the AppImage harness on Fedora with
   version `2.3.0`, normal execution, extract-and-run, and static ELF checks.
 - [ ] Complete tray, F8, headset, mixed-language, offline-recovery, shortcut,
@@ -240,8 +289,6 @@ authorized.
 - [x] Confirm the downloaded AppImage remains active with zero service
   restarts; receive the user's live success confirmation.
 - [x] Receive explicit user authorization to merge PR #5.
-- [ ] Mark the draft PR ready and merge it without creating a tag or release.
-- [ ] Record the merge commit and verify the `main` branch CI result.
+- [x] Merge PR #5 into `main` in `baecb0a`.
 
-Next step: merge PR #5 into `main`, then create the required post-merge plan
-checkpoint. No tag, draft release, or publication action is authorized.
+</details>

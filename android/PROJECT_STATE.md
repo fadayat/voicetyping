@@ -1,10 +1,40 @@
-# VoiceTyping Android — Project State & v3.0.0 Rewrite Blueprint
+# VoiceTyping Android v3.1.1 project state
 
-> **Purpose:** Living architectural handoff, root-cause diagnosis, priority roadmap, and recovery log. If a session hits token/quota limits or another agent continues this work, start here and verify against [HARNESS.md](HARNESS.md).
+## Monorepo verification on 2026-12-14
 
-- **Active branch:** `rewrite/v3-core` (branched from `multilingual-v2.1` @ `8760999`)
-- **Target version:** `3.1.1` (`versionCode = 16`)
-- **Last updated:** 2026-12-08 (Asia/Baku)
+Android joined the unified repository under `android/` in `d682275`. Local
+`main` and `origin/main` were at `75b0c23` for this check. The source targets
+`3.1.1` (code 16). The public download remains the
+[android-v2.0.2 beta](https://github.com/fadayat/voicetyping/releases/tag/android-v2.0.2).
+The [packaging plan](../PACKAGING_PLAN.md) records both release tracks,
+including the desktop source in `src/voicetyping/`, its Windows integration
+in `src/voicetyping/windows/` and the tested wheel's SHA-256.
+
+From `android/` in a clean export of `75b0c23`, JDK 21, SDK 34 and Gradle
+8.11.1 ran `./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug`.
+All 78 JVM tests passed across 12 suites, with zero failures, errors or skips.
+Lint reported 0 errors and 18 warnings (15 dependency updates, 2 unused
+resources and 1 plurals suggestion). Gradle executed all 62 tasks in 1m 8s
+and produced `3.1.1-debug` (code 16).
+[Android CI on JDK 17](https://github.com/fadayat/voicetyping/actions/runs/48316314642)
+also passed on this commit.
+
+### Remaining checks for `android-v3.1.1`
+
+- Confirm debug CI for the final commit and run `connectedDebugAndroidTest`
+  on Android 14. The earlier emulator results below predate the monorepo merge.
+- Run `lintVitalRelease` and build a signed, minified APK with `assembleRelease`.
+  Verify the signer, application ID, version, permissions, IME declaration and
+  absence of embedded credentials. Record the exact APK's SHA-256.
+- Follow [HARNESS.md](HARNESS.md) on a physical phone. Check installation
+  alongside the beta, real dictation, Bluetooth, switching keyboards, cancellation,
+  offline retry, editor boundaries for insertion and Undo, and password protection.
+- Finalize the [release notes](CHANGELOG.md) and review the signed APK and
+  checksum before tagging. Android CI covers debug only. The desktop tag
+  workflow handles `v*` and does not package or publish Android releases.
+
+The rest of this file records the original Android rewrite and its prior builds.
+Their APK hashes belong to those builds only.
 
 ---
 
@@ -94,7 +124,7 @@ VoiceInputMethodService (Thin Android InputMethodService host)
 
 ---
 
-## 5. Verification Summary & Remaining Real-Phone QA
+## 5. Historical verification before the editor fixes
 
 - **Artifacts:**
   - Release (signed, R8-minified, `1.4M`): `dist/VoiceTyping-Android-v3.1.1-release.apk` (`versionCode = 16`, `versionName = "3.1.1"`, SHA-256 `a6369f11a97f10b2fc5c812158803bf47ac136a8bcafb8c6a89b88c640964866`)
@@ -131,15 +161,15 @@ VoiceInputMethodService (Thin Android InputMethodService host)
 
 ---
 
-## 6. Session Continuation Protocol
+## 6. Pre-merge verification in the former Android repository
 
 ### Merge Preparation Checkpoint (2026-12-07)
 
-- Current branch: `rewrite/v3-core` at `5d7285f` (`3.1.1`, version code 16). Its working tree was clean before this checkpoint.
+- The branch was `rewrite/v3-core` at `5d7285f` (`3.1.1`, version code 16). Its working tree was clean before this checkpoint.
 - Fetched current `origin/main` at `5a2f3fa` (`Show Android keyboard screenshot in README`). It is one README-only commit beyond the recorded `c31ee70` base; `rewrite/v3-core` is 9 commits ahead and 1 behind.
 - `git merge-tree --write-tree origin/main HEAD` completed without conflicts. Merge result tree: `b337230160e5c076f33df8c9bd9e7a34de389ec7`.
-- `env JAVA_HOME=/home/fadayat/.jdks/jdk-21 ./gradlew testDebugUnitTest lintDebug assembleDebug` passed. Existing XML reports show 74 JVM tests, 0 failures, and 0 skipped. Lint has 0 errors and 18 warnings. Debug assembly passed.
-- `env JAVA_HOME=/home/fadayat/.jdks/jdk-21 ./gradlew lintVitalRelease assembleRelease` passed. `app/build/outputs/apk/release/app-release.apk` reports version code 16/name 3.1.1, verifies with APK Signature Scheme v2, declares the internet, microphone, audio-routing, and Bluetooth permissions, and provides the IME component. No embedded `AIza...` key was found.
+- With JDK 21, `./gradlew testDebugUnitTest lintDebug assembleDebug` passed. XML reports showed 74 JVM tests, 0 failures and 0 skipped. Lint reported 0 errors and 18 warnings.
+- `./gradlew lintVitalRelease assembleRelease` passed. `app/build/outputs/apk/release/app-release.apk` reported version code 16/name 3.1.1, verified with APK Signature Scheme v2, declared the internet, microphone, audio-routing and Bluetooth permissions, and provided the IME component. No embedded `AIza...` key was found.
 - Rebuilt release APK SHA-256: `2bf134b11b2463928b2a478cdeadd51d62f3e0725bc7ee8c1817ec6f670a493f`. The earlier `dist/` release APK hash recorded above (`a6369f...`) belongs to a prior local artifact.
 - `git diff --check origin/main...HEAD` passed. No tracked signing files or API-key pattern matches were found. Existing `keystore.properties` and `dist/` are gitignored.
 - GitHub lists no PR from `rewrite/v3-core` and no CI run for that branch. Its latest public Android release remains `v2.0.2`; the `v3.1.1` APKs in `dist/` are local evaluation artifacts, not official downloads.
@@ -149,13 +179,7 @@ VoiceInputMethodService (Thin Android InputMethodService host)
 - Tied Undo to the last dictation's editor-confirmed range. Moving the caret or selecting text clears Undo. A late audio callback from an old field can no longer supply the recording for a later session's retry.
 - Added four JVM regression tests for caret movement, selection/composition, missing or stale acknowledgments and late audio callbacks. All 78 JVM tests and 11 instrumentation tests passed. Instrumentation used a fresh Android 14 virtual device and mocked Gemini responses.
 - Debug assembly, debug lint and release lint passed. Debug lint reported 18 warnings and zero errors. The proposed merge with `origin/main` at `5a2f3fa` includes the upstream README screenshot. A clean checkout of the combined tree built a minified unsigned release APK with version 3.1.1 (code 16) and its IME component, without local signing files.
-- Public v2.0.2 beta and the signed v3 release have different application IDs and separate credentials. The local signed APK hashes above describe builds from before these two fixes. A signed candidate from the reviewed source still needs physical-device checks for dictation, Bluetooth routing, editor insertion and keyboard switching. Remote PR CI and public release remain pending.
-
-If resuming later:
-1. Check `git status` and read this file (`PROJECT_STATE.md`) + [HARNESS.md](HARNESS.md).
-2. Always export JDK 21 before running Gradle (`export JAVA_HOME=.../jdk-21`; JDK 25 is incompatible with AGP 8.7.2).
-3. Keep `PLAN.md` and `dist/` untracked (`.gitignore` excludes them); never add personal home paths or API keys to any file.
-4. Update Section 4 and Section 7 when completing new milestones.
+- Public v2.0.2 beta and the signed v3 release have different application IDs and separate credentials. The local signed APK hashes above describe builds from before these two fixes. See the current checks at the top of this file for the monorepo candidate.
 
 ---
 
