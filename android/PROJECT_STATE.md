@@ -1,14 +1,21 @@
 # VoiceTyping Android v3.1.1 project state
 
-## Monorepo verification on 2026-12-14
+## Release candidate checks on 2026-12-15
 
-Android joined the unified repository under `android/` in `d682275`. Local
-`main` and `origin/main` were at `75b0c23` for this check. The source targets
-`3.1.1` (code 16). The public download remains the
+The source targets `3.1.1` (code 16). The [changelog](CHANGELOG.md) covers
+the rewrite since the public
 [android-v2.0.2 beta](https://github.com/fadayat/voicetyping/releases/tag/android-v2.0.2).
-The [packaging plan](../PACKAGING_PLAN.md) records both release tracks,
-including the desktop source in `src/voicetyping/`, its Windows integration
-in `src/voicetyping/windows/` and the tested wheel's SHA-256.
+The [packaging plan](../PACKAGING_PLAN.md) tracks desktop and Android separately.
+
+On `f7a8245`, JDK 21, SDK 34 and Gradle 8.11.1 ran
+`./gradlew --no-daemon testDebugUnitTest lintVitalRelease` in `android/`.
+All 78 tests in 12 suites passed with no skips. Release lint passed without
+signing configured. These tasks did not produce a signed APK.
+[Android CI](https://github.com/fadayat/voicetyping/actions/runs/49502942556)
+passed unit tests, debug lint and debug assembly on `baf2c43`, which added
+the 3.1.1 release notes.
+
+### Earlier debug check on 2026-12-14
 
 From `android/` in a clean export of `75b0c23`, JDK 21, SDK 34 and Gradle
 8.11.1 ran `./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug`.
@@ -23,14 +30,15 @@ also passed on this commit.
 
 - Confirm debug CI for the final commit and run `connectedDebugAndroidTest`
   on Android 14. The earlier emulator results below predate the monorepo merge.
-- Run `lintVitalRelease` and build a signed, minified APK with `assembleRelease`.
+- Configure release signing privately and build a fresh, minified APK with
+  `assembleRelease` from the reviewed commit.
   Verify the signer, application ID, version, permissions, IME declaration and
   absence of embedded credentials. Record the exact APK's SHA-256.
 - Follow [HARNESS.md](HARNESS.md) on a physical phone. Check installation
   alongside the beta, real dictation, Bluetooth, switching keyboards, cancellation,
   offline retry, editor boundaries for insertion and Undo, and password protection.
-- Finalize the [release notes](CHANGELOG.md) and review the signed APK and
-  checksum before tagging. Android CI covers debug only. The desktop tag
+- Review the signed APK and checksum against the [release notes](CHANGELOG.md)
+  before tagging. Android CI covers debug only. The desktop tag
   workflow handles `v*` and does not package or publish Android releases.
 
 The rest of this file records the original Android rewrite and its prior builds.

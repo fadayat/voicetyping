@@ -1,17 +1,37 @@
 # VoiceTyping packaging and release gates
 
-## Release candidates on 2026-12-14
-
-Local `main` and `origin/main` both pointed to [`75b0c23`](https://github.com/fadayat/voicetyping/commit/75b0c230908c098c02dd0a54ea10e32158100bd6)
-when verification began. The monorepo has two release tracks. Neither candidate
-has been tagged.
+## Release candidates on 2026-12-15
 
 | Candidate | Source and packaging | Published download |
 | --- | --- | --- |
 | Desktop `v2.4.0` | Linux and shared Python code in [src/voicetyping/](src/voicetyping/), Windows integration in [src/voicetyping/windows/](src/voicetyping/windows/). Linux packages consume one tested wheel. Windows builds from the same commit with the Windows extra. | [v2.3.2](https://github.com/fadayat/voicetyping/releases/tag/v2.3.2) |
 | Android `android-v3.1.1` | The Gradle project in [android/](android/) sets `versionName = "3.1.1"` and `versionCode = 16`. | [android-v2.0.2 beta APK](https://github.com/fadayat/voicetyping/releases/tag/android-v2.0.2) |
 
-### Verified on `75b0c23`
+### Checks before the desktop draft
+
+[Source and wheel checks](https://github.com/fadayat/voicetyping/actions/runs/49502942533),
+[Windows packaging](https://github.com/fadayat/voicetyping/actions/runs/49502942713)
+and [Android CI](https://github.com/fadayat/voicetyping/actions/runs/49502942556)
+passed on [`baf2c43`](https://github.com/fadayat/voicetyping/commit/baf2c4315abc4c673019326e3f5397c97a9e888e).
+This includes [the upgrade to `actions/download-artifact@v8`](https://github.com/fadayat/voicetyping/pull/11)
+and the [Android 3.1.1 release notes](android/CHANGELOG.md).
+
+The [manual artifact build](https://github.com/fadayat/voicetyping/actions/runs/49502944314)
+on the same commit passed all four build jobs and skipped draft creation.
+Both Linux jobs downloaded the same wheel archive with `download-artifact@v8`.
+The Ubuntu 24.04 job checked the amd64 package contents, installation and
+version. The Windows job tested installation, the packaged executable,
+single-instance protection, reinstall, startup cleanup and uninstall.
+
+All four downloaded archives matched GitHub's SHA-256 digests. The wheel,
+AppImage, `.deb`, Windows ZIP and installer matched their checksum files.
+The `.zsync` metadata matched the AppImage name, size and content, and
+`SELFTEST.json` reported success. On Fedora 44 the isolated AppImage harness
+verified normal and extract-and-run startup and the static ELF runtime.
+Both launches reported `VoiceTyping 2.4.0`. These checks did not exercise a
+live desktop session or microphone.
+
+### Earlier checks on `75b0c23` (2026-12-14)
 
 | Local gate | Result |
 | --- | --- |
@@ -34,37 +54,35 @@ on this commit. Windows CI built the ZIP and installer and verified installation
 self-test, mutex protection, reinstall, startup cleanup and uninstall. The earlier
 Ubuntu package check on `2caf4df` applies only to that older build.
 
-### Before tagging `v2.4.0`
+### Desktop draft and publication
 
-1. Confirm source, wheel and Windows CI on the chosen commit. Run
-   [Build release artifacts](.github/workflows/release-artifacts.yml) on that
-   commit without publishing. Check the wheel digest, the AppImage checksum,
-   normal and extract-and-run startup, static runtime and `.zsync` file.
-   Verify the Ubuntu 24.04 amd64 `.deb` checksum, metadata, contents, clean
-   installation and version. Both Linux packages must use the same tested wheel.
-   Verify the Windows ZIP and installer against `SHA256SUMS.txt`.
-2. Test the packaged apps on real desktops. On Linux check tray and overlay,
-   quick and held F8, built-in, USB and Bluetooth microphones, mute restoration,
-   Azerbaijani and English dictation, terminal paste, offline recovery, shortcuts
-   and autostart. On [Windows](docs/WINDOWS.md) check microphone capture, Live
-   transcription and paste into the focused application.
-3. Review the [changelog](CHANGELOG.md), checksums and smoke results before
-   approving the tag. The [desktop tag workflow](.github/workflows/release-tag.yml)
-   verifies the version and rebuilds the packages for a draft. Review that
-   draft and its new checksums before publishing.
+1. Confirm CI on the final commit before tagging. The
+   [tag workflow](.github/workflows/release-tag.yml) checks the package version,
+   rebuilds all packages and creates a **draft only**. Verify the new assets
+   against the draft's own checksums. Earlier hashes identify earlier builds.
+2. Before publication, test the packaged apps on real desktops. On Linux
+   check tray and overlay, quick and held F8, built-in, USB and Bluetooth
+   microphones, mute restoration, Azerbaijani and English dictation, terminal
+   paste, offline recovery, shortcuts and autostart. On [Windows](docs/WINDOWS.md)
+   check microphone capture, Live transcription and paste into the focused application.
+3. Leave the draft unpublished until a maintainer reviews the
+   [changelog](CHANGELOG.md), packages, checksums and interactive test results.
 
 ### Before tagging `android-v3.1.1`
 
+On `f7a8245`, all 78 JVM tests and `lintVitalRelease` passed on JDK 21
+without release signing configured. See the [Android verification record](android/PROJECT_STATE.md).
+
 1. Confirm [Android CI](.github/workflows/android.yml) on the chosen commit.
-   Run `connectedDebugAndroidTest`, `lintVitalRelease` and `assembleRelease`
-   from `android/` with release signing configured locally for the release build.
+   Run `connectedDebugAndroidTest` on Android 14. Configure signing privately
+   and run `assembleRelease` in `android/` for a fresh signed build.
    Verify the minified APK's signature, package, version, IME declaration,
    permissions and SHA-256. Check for embedded credentials.
 2. Follow the [device checklist](android/HARNESS.md) on the signed APK. Check
    setup alongside the beta, microphone and Bluetooth routing, Live dictation,
    cancellation, retry, editor-specific Undo, password fields and keyboard switching.
-3. Finalize the [Android release notes](android/CHANGELOG.md) and review the
-   signed APK and checksum before approving the tag. Android CI builds debug
+3. Review the [Android release notes](android/CHANGELOG.md), signed APK
+   and checksum before approving the tag. Android CI builds debug
    only. The desktop `v*` workflow does not handle `android-*` tags, so Android
    packaging and publication require separate review.
 
